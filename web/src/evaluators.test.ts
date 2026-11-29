@@ -36,18 +36,21 @@ describe("evaluatorRuns", () => {
     pull(5, { status: "not_run", reason: "waiting for the runner" }),
     pull(6, { status: "not_run", reason: "no evaluator runner is connected" }),
     pull(7, { status: "error", reason: "evaluator returned malformed output" }),
-    pull(8, { status: "skipped", reason: "not run: the PR is already off the merge path" }),
-    pull(9, null),
+    pull(8, { status: "error", reason: "evaluator failed: the runner failed: 401" }),
+    pull(9, { status: "error", reason: "the question needs `flag`, which the PR did not declare" }),
+    pull(10, { status: "skipped", reason: "not run: the PR is already off the merge path" }),
+    pull(11, null),
   ];
-  const { runs, counts, runnable } = evaluatorRuns(NODE, pulls);
+  const { runs, counts, runnable, retryable } = evaluatorRuns(NODE, pulls);
 
   it("counts the pull requests that reached the evaluator, by how it came out", () => {
-    expect(runs.map((run) => run.pull.number)).toEqual([1, 2, 3, 4, 5, 6, 7]);
-    expect(counts).toEqual({ pass: 1, fail: 1, low_confidence: 1, not_run: 3, error: 1 });
+    expect(runs.map((run) => run.pull.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(counts).toEqual({ pass: 1, fail: 1, low_confidence: 1, not_run: 3, error: 3 });
   });
 
-  it("offers to run the ones with no answer that aren't already with the runner", () => {
-    expect(runnable).toBe(2);
+  it("offers to run unanswered PRs and retryable errors, skipping waiting and permanent errors", () => {
+    expect(runnable).toBe(4);
+    expect(retryable).toBe(2);
     expect(runs.filter((run) => run.waiting).map((run) => run.pull.number)).toEqual([5]);
   });
 

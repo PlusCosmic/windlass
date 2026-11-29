@@ -34166,6 +34166,10 @@ function resolveQuestion(question, intent) {
   return missing.length > 0 ? { ok: false, missing } : { ok: true, question: resolved };
 }
 
+// src/evaluators/reasons.ts
+var ERROR_NO_RUNNER = "no evaluator runner is configured";
+var ERROR_MISSING_PLACEHOLDER_PREFIX = "the question needs ";
+
 // node_modules/zod/v4/classic/external.js
 var external_exports = {};
 __export(external_exports, {
@@ -53903,6 +53907,18 @@ var VerdictSchema = external_exports.strictObject({
     })
   )
 });
+function validateVerdict(output2, changedPaths) {
+  const parsed = VerdictSchema.safeParse(output2);
+  if (!parsed.success) return { ok: false, reason: "evaluator returned malformed output" };
+  const { verdict, confidence } = parsed.data;
+  const evidence2 = parsed.data.evidence.slice(0, MAX_EVIDENCE).map((item) => ({ ...item, detail: item.detail.slice(0, MAX_EVIDENCE_DETAIL) }));
+  const stray = evidence2.find((item) => !changedPaths.has(item.file));
+  if (stray) return { ok: false, reason: "evaluator cited a file the diff does not change" };
+  if (verdict === "fail" && evidence2.length === 0) {
+    return { ok: false, reason: "evaluator failed the PR without evidence" };
+  }
+  return { ok: true, verdict: { verdict, confidence, evidence: evidence2 } };
+}
 
 // src/gates/paths.ts
 var import_picomatch = __toESM(require_picomatch2(), 1);
@@ -54548,11 +54564,11 @@ async function runEvaluator(node2, facts, intent, options) {
     reason: "",
     evidence: []
   };
-  if (!options.evaluators) return { ...base, reason: "no evaluator runner is configured" };
+  if (!options.evaluators) return { ...base, reason: ERROR_NO_RUNNER };
   const question = resolveQuestion(node2.question, intent);
   if (!question.ok) {
     const names = question.missing.map((name) => `\`${name}\``).join(", ");
-    return { ...base, reason: `the question needs ${names}, which the PR did not declare` };
+    return { ...base, reason: `${ERROR_MISSING_PLACEHOLDER_PREFIX}${names}, which the PR did not declare` };
   }
   const request2 = {
     evaluator: node2.evaluator,
@@ -54592,17 +54608,10 @@ async function runEvaluator(node2, facts, intent, options) {
   } finally {
     clearTimeout(timer);
   }
-  const parsed = VerdictSchema.safeParse(response?.output);
   const model = typeof response?.model === "string" ? response.model : base.model;
-  if (!parsed.success) return { ...base, model, reason: "evaluator returned malformed output" };
-  const { verdict, confidence } = parsed.data;
-  const evidence2 = parsed.data.evidence.slice(0, MAX_EVIDENCE).map((item) => ({ ...item, detail: item.detail.slice(0, MAX_EVIDENCE_DETAIL) }));
-  const changed = new Set(facts.files.flatMap(touchedPaths));
-  const stray = evidence2.find((item) => !changed.has(item.file));
-  if (stray) return { ...base, model, reason: "evaluator cited a file the diff does not change" };
-  if (verdict === "fail" && evidence2.length === 0) {
-    return { ...base, model, reason: "evaluator failed the PR without evidence" };
-  }
+  const validated = validateVerdict(response?.output, new Set(facts.files.flatMap(touchedPaths)));
+  if (!validated.ok) return { ...base, model, reason: validated.reason };
+  const { verdict, confidence, evidence: evidence2 } = validated.verdict;
   const result = { ...base, model, verdict, confidence, evidence: evidence2 };
   if (confidence < node2.minConfidence) {
     return {

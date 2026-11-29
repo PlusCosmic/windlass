@@ -88,14 +88,48 @@ describe("Evaluations", () => {
     await expect(failure).rejects.not.toBeInstanceOf(EvaluatorNotRun);
   });
 
-  it("doesn't keep a malformed answer", async () => {
+  it("doesn't keep a malformed or semantically invalid answer, and lets it be retried", async () => {
     const { evaluations, runner, store } = setup();
+    const req = request({
+      facts: {
+        files: [{ path: "src/a.ts", status: "modified", additions: 1, deletions: 0 }],
+        stats: { files: 1, additions: 1, deletions: 0 },
+      },
+    });
     await evaluations.claim(runner, ["m"], 0);
-    const answer = evaluations.runner("wait", null).run(request(), signal);
+
+    for (const [bad, expected] of [
+      [{ verdict: "maybe" }, "malformed"],
+      [{ verdict: "fail", confidence: 0.9, evidence: [] }, "without evidence"],
+      [{ verdict: "pass", confidence: 0.9, evidence: [{ file: "src/other.ts", detail: "x" }] }, "does not change"],
+    ] as const) {
+      const answer = evaluations.runner("wait", null).run(req, signal);
+      const job = await evaluations.claim(runner, ["m"], 0);
+      evaluations.complete(runner, job!.id, { ok: true, model: "m", output: bad });
+      await expect(answer).rejects.toThrow(expected);
+      expect(store.countVerdicts()).toBe(0);
+    }
+
+    // Re-enqueueing clears the previous failure and replaces it once a valid verdict arrives.
+    await expect(evaluations.runner("enqueue", null).run(req, signal)).rejects.toThrow("waiting for the runner");
+    const retry = await evaluations.claim(runner, ["m"], 0);
+    evaluations.complete(runner, retry!.id, { ok: true, model: "m", output: PASS });
+    expect(store.countVerdicts()).toBe(1);
+    expect(await evaluations.runner("cached", null).run(req, signal)).toEqual({ model: "m", output: PASS });
+  });
+
+  it("re-asks on enqueue if a previously stored verdict is invalid for the diff", async () => {
+    const { evaluations, runner, store } = setup();
+    const req = request();
+    evaluations.seed(req, { model: "m", output: { verdict: "fail", confidence: 0.9, evidence: [] } });
+    await evaluations.claim(runner, ["m"], 0);
+
+    await expect(evaluations.runner("cached", null).run(req, signal)).rejects.toThrow("without evidence");
+    await expect(evaluations.runner("enqueue", null).run(req, signal)).rejects.toThrow("waiting for the runner");
     const job = await evaluations.claim(runner, ["m"], 0);
-    evaluations.complete(runner, job!.id, { ok: true, model: "m", output: { verdict: "maybe" } });
-    await expect(answer).rejects.toThrow("malformed");
-    expect(store.countVerdicts()).toBe(0);
+    evaluations.complete(runner, job!.id, { ok: true, model: "m", output: PASS });
+    expect(await evaluations.runner("cached", null).run(req, signal)).toEqual({ model: "m", output: PASS });
+    expect(store.countVerdicts()).toBe(1);
   });
 
   it("fails fast when no runner is connected, and gives up on one that goes quiet", async () => {

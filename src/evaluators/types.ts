@@ -66,3 +66,28 @@ export const VerdictSchema = z.strictObject({
 });
 
 export type Verdict = z.infer<typeof VerdictSchema>;
+
+export type ValidatedVerdict = { ok: true; verdict: Verdict } | { ok: false; reason: string };
+
+/**
+ * Checks a model's structured output against the schema and the diff it was asked about.
+ * A verdict citing files the diff doesn't touch, or failing without evidence, is rejected.
+ */
+export function validateVerdict(output: unknown, changedPaths: ReadonlySet<string>): ValidatedVerdict {
+  const parsed = VerdictSchema.safeParse(output);
+  if (!parsed.success) return { ok: false, reason: "evaluator returned malformed output" };
+
+  const { verdict, confidence } = parsed.data;
+  const evidence = parsed.data.evidence
+    .slice(0, MAX_EVIDENCE)
+    .map((item) => ({ ...item, detail: item.detail.slice(0, MAX_EVIDENCE_DETAIL) }));
+
+  // Evidence has to point at the change itself. A verdict that cites files the diff
+  // doesn't touch was not reached by reading the diff, so it isn't one to act on.
+  const stray = evidence.find((item) => !changedPaths.has(item.file));
+  if (stray) return { ok: false, reason: "evaluator cited a file the diff does not change" };
+  if (verdict === "fail" && evidence.length === 0) {
+    return { ok: false, reason: "evaluator failed the PR without evidence" };
+  }
+  return { ok: true, verdict: { verdict, confidence, evidence } };
+}

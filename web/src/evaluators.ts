@@ -1,6 +1,6 @@
 import { isMap, parseDocument } from "yaml";
 import type { EvaluatorRecord, EvaluatorStatus } from "../../src/decision";
-import { NOT_RUN_WAITING } from "../../src/evaluators/reasons";
+import { isRetryableEvaluatorError, NOT_RUN_WAITING } from "../../src/evaluators/reasons";
 import type { EvaluatorRef } from "../../src/graph";
 import type { SimulatedPull } from "./api";
 
@@ -58,8 +58,10 @@ export interface EvaluatorRun {
 export interface EvaluatorRuns {
   runs: EvaluatorRun[];
   counts: Record<RunStatus, number>;
-  /** Pull requests with no answer that nobody has asked for yet. */
+  /** Pull requests with no usable answer that aren't already with a runner (including retryable errors). */
   runnable: number;
+  /** Subset of `runnable` that errored on a previous attempt and can be retried. */
+  retryable: number;
 }
 
 /**
@@ -70,15 +72,18 @@ export function evaluatorRuns(node: string, pulls: readonly SimulatedPull[]): Ev
   const runs: EvaluatorRun[] = [];
   const counts: Record<RunStatus, number> = { pass: 0, fail: 0, low_confidence: 0, not_run: 0, error: 0 };
   let runnable = 0;
+  let retryable = 0;
 
   for (const pull of pulls) {
     const record = pull.draft.evaluators.find((candidate) => candidate.node === node);
     if (!record || record.status === "skipped") continue;
     const { status } = record;
     const waiting = status === "not_run" && record.reason === NOT_RUN_WAITING;
-    if (status === "not_run" && !waiting) runnable++;
+    const canRetry = status === "error" && isRetryableEvaluatorError(record.reason);
+    if ((status === "not_run" && !waiting) || canRetry) runnable++;
+    if (canRetry) retryable++;
     counts[status]++;
     runs.push({ pull, record, status, waiting });
   }
-  return { runs, counts, runnable };
+  return { runs, counts, runnable, retryable };
 }

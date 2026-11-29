@@ -8,6 +8,6 @@ export function globMatcher(globs: readonly string[]): (path: string) => boolean
 }
 
 /** Every path a change touches: its head path and, for renames and copies, its base path. */
-export function touchedPaths(file: ChangedFile): string[] {
+export function touchedPaths(file: Pick<ChangedFile, "path" | "previousPath">): string[] {
   return file.previousPath ? [file.path, file.previousPath] : [file.path];
 }

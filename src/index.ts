@@ -11,7 +11,13 @@ export {
 } from "./decision.js";
 export { evaluatorPreset, evaluatorPresets, type EvaluatorPreset } from "./evaluators/presets.js";
 export { buildEvaluatorPrompt, PROMPT_VERSION, VERDICT_JSON_SCHEMA } from "./evaluators/prompt.js";
-export { NOT_RUN_NO_RUNNER, NOT_RUN_WAITING } from "./evaluators/reasons.js";
+export {
+  ERROR_MISSING_PLACEHOLDER_PREFIX,
+  ERROR_NO_RUNNER,
+  isRetryableEvaluatorError,
+  NOT_RUN_NO_RUNNER,
+  NOT_RUN_WAITING,
+} from "./evaluators/reasons.js";
 export {
   isQuestionPlaceholder,
   MAX_QUESTION_LENGTH,
@@ -23,10 +29,12 @@ export {
 } from "./evaluators/question.js";
 export {
   EvaluatorNotRun,
+  validateVerdict,
   VerdictSchema,
   type EvaluatorRequest,
   type EvaluatorResponse,
   type EvaluatorRunner,
+  type ValidatedVerdict,
   type Verdict,
 } from "./evaluators/types.js";
 export { collectFacts } from "./facts/collect.js";
@@ -37,6 +45,7 @@ export { noNewSkips, SKIP_MARKERS, type SkipMarker } from "./gates/no-new-skips.
 export { flagReferenced } from "./gates/flag-referenced.js";
 export { pathsNone } from "./gates/paths-none.js";
 export { pathsOnly } from "./gates/paths-only.js";
+export { touchedPaths } from "./gates/paths.js";
 export { builtinGates, defaultGateRegistry, GateRegistry } from "./gates/registry.js";
 export {
   defineGate,
