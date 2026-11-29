@@ -3,31 +3,43 @@ import {
   Badge,
   Button,
   buttonClass,
+  cx,
   EmptyState,
   MenuItem,
   ProfileMenu,
-  SegmentedControl,
   Select,
   Spinner,
   ThemeMenuItem,
   useToast,
   Wordmark,
 } from "@pluscosmic/ui";
-import { IconLogout } from "@tabler/icons-react";
+import {
+  IconChevronDown,
+  IconChevronLeft,
+  IconChevronRight,
+  IconChevronUp,
+  IconCode,
+  IconLogout,
+  IconX,
+} from "@tabler/icons-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { START_NODE } from "../../src/graph";
 import type { PolicyEdit } from "../../src/policy/edit";
 import { api, type RunnerStatus } from "./api";
 import { Canvas, type AddTarget } from "./Canvas";
 import { copy } from "./copy/app";
 import { Inspector } from "./Inspector";
-import { PullDetail, PullList } from "./Pulls";
-import { replay as replayPulls } from "./trace";
+import { PRELUDE_NODE } from "./layout";
+import { PullDetail, PullList, type PullFilter } from "./Pulls";
+import { countOutcomes, replay as replayPulls } from "./trace";
 import { useEditor } from "./useEditor";
 import { YamlPane } from "./YamlPane";
 
-type Tab = "node" | "pull" | "yaml";
+type RightSheet = "node" | "pull" | "yaml" | null;
 
 const IMPORT_LIMIT = 40;
+const WIDE_BREAKPOINT = "(min-width: 1440px)";
+const BUILTIN_IDS = new Set(["policy", "protected_paths", "intent"]);
 /** Until the first simulation says otherwise. */
 const NO_RUNNER: RunnerStatus = { online: false, models: [], queued: 0 };
 
@@ -36,20 +48,48 @@ function pullFromUrl(): number | null {
   return Number.isInteger(value) && value > 0 ? value : null;
 }
 
+function useWideViewport(): boolean {
+  const [wide, setWide] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia(WIDE_BREAKPOINT).matches
+      : false,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia(WIDE_BREAKPOINT);
+    const update = () => setWide(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return wide;
+}
+
 export function App() {
   const editor = useEditor();
   const toast = useToast();
-  const [tab, setTab] = useState<Tab>("node");
-  const [selectedNode, setSelectedNode] = useState<string | null>(null);
+  const isWide = useWideViewport();
+
   const [selectedPull, setSelectedPull] = useState<number | null>(pullFromUrl);
+  const [rightSheet, setRightSheet] = useState<RightSheet>(() => (pullFromUrl() !== null ? "pull" : null));
+  const [prSheetOpen, setPrSheetOpen] = useState(false);
+  const [prFilter, setPrFilter] = useState<PullFilter>("all");
+  const [selectedNode, setSelectedNode] = useState<string | null>(null);
   const [adding, setAdding] = useState<AddTarget | null>(null);
+  const [preludeExpanded, setPreludeExpanded] = useState(false);
   const [busy, setBusy] = useState<"import" | "propose" | "evaluate" | null>(null);
 
   const { simulation, repo, me } = editor;
   const graph = simulation?.graph ?? null;
   const pulls = useMemo(() => simulation?.pulls ?? [], [simulation]);
   const replay = useMemo(() => (graph ? replayPulls(graph, pulls) : null), [graph, pulls]);
+  const counts = useMemo(() => countOutcomes(pulls, "draft"), [pulls]);
+  const changedCount = useMemo(
+    () => pulls.filter((candidate) => candidate.current.outcome !== candidate.draft.outcome).length,
+    [pulls],
+  );
 
+  const preludeSelected = selectedNode === PRELUDE_NODE;
   const node = graph?.nodes.find((candidate) => candidate.id === selectedNode) ?? null;
   const pull = pulls.find((candidate) => candidate.number === selectedPull) ?? null;
   const trace = (pull && replay?.traces.get(pull.number)) ?? null;
@@ -63,28 +103,101 @@ export function App() {
     [editor, toast],
   );
 
-  const selectNode = useCallback((id: string | null) => {
-    setSelectedNode(id);
+  const closeRightSheet = useCallback(() => {
+    setRightSheet(null);
+    setSelectedNode(null);
     setAdding(null);
-    if (id !== null) setTab("node");
   }, []);
 
-  const selectPull = useCallback((number: number | null) => {
-    setSelectedPull(number);
-    if (number !== null) setTab("pull");
+  const selectNode = useCallback((id: string | null) => {
+    if (id === START_NODE) return;
+    if (id === null) {
+      setSelectedNode(null);
+      setAdding(null);
+      setRightSheet((current) => (current === "node" ? null : current));
+      return;
+    }
+    if (BUILTIN_IDS.has(id)) setPreludeExpanded(true);
+    setSelectedNode(id);
+    setAdding(null);
+    setRightSheet("node");
   }, []);
+
+  const selectPull = useCallback(
+    (number: number | null) => {
+      setSelectedPull(number);
+      if (number === null) {
+        setRightSheet((current) => (current === "pull" ? null : current));
+        return;
+      }
+      setSelectedNode(null);
+      setAdding(null);
+      setRightSheet("pull");
+      // On laptop screens, tuck the PR list away once a PR is picked so the traced path has room to breathe.
+      if (!isWide) setPrSheetOpen(false);
+    },
+    [isWide],
+  );
+
+  const stepPull = useCallback(
+    (delta: -1 | 1) => {
+      if (pulls.length === 0) return;
+      const index = pulls.findIndex((candidate) => candidate.number === selectedPull);
+      const next =
+        pulls[index === -1 ? (delta > 0 ? 0 : pulls.length - 1) : (index + delta + pulls.length) % pulls.length];
+      if (!next) return;
+      setSelectedPull(next.number);
+    },
+    [pulls, selectedPull],
+  );
 
   const startAdding = useCallback((target: AddTarget) => {
     setAdding(target);
     setSelectedNode(null);
-    setTab("node");
+    setRightSheet("node");
+  }, []);
+
+  const toggleYaml = useCallback(() => {
+    setRightSheet((current) => {
+      if (current === "yaml") return null;
+      setSelectedNode(null);
+      setAdding(null);
+      return "yaml";
+    });
+  }, []);
+
+  const togglePrelude = useCallback(() => {
+    setPreludeExpanded((expanded) => {
+      const next = !expanded;
+      setSelectedNode((current) => {
+        if (!next && current !== null && BUILTIN_IDS.has(current)) return PRELUDE_NODE;
+        return current;
+      });
+      return next;
+    });
   }, []);
 
   // Changing repository leaves nothing of the old one selected.
   useEffect(() => {
     setSelectedNode(null);
     setAdding(null);
+    setRightSheet(null);
+    setPrFilter("all");
   }, [repo]);
+
+  // Escape dismisses open floating sheets, right sheet first.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (rightSheet !== null) {
+        closeRightSheet();
+      } else if (prSheetOpen) {
+        setPrSheetOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [rightSheet, prSheetOpen, closeRightSheet]);
 
   if (editor.phase === "loading") {
     return (
@@ -176,6 +289,17 @@ export function App() {
     toast.show({ message: copy.toolbar.copied });
   };
 
+  const showRightSheet =
+    rightSheet === "yaml" ||
+    (rightSheet === "pull" && pull !== null) ||
+    (rightSheet === "node" &&
+      graph !== null &&
+      replay !== null &&
+      (adding !== null || preludeSelected || node !== null));
+
+  const rightSheetTitle =
+    rightSheet === "yaml" ? copy.panel.tabs.yaml : rightSheet === "pull" ? copy.panel.tabs.pull : copy.panel.tabs.node;
+
   return (
     <AppShell
       className="wl-app"
@@ -202,12 +326,27 @@ export function App() {
               {!valid ? copy.toolbar.invalid : editor.dirty ? copy.toolbar.draft : copy.toolbar.saved}
             </Badge>
           ) : null}
-          <Button variant="ghost" disabled={!editor.canUndo} onClick={editor.undo}>
-            {copy.toolbar.undo}
-          </Button>
-          <Button variant="ghost" disabled={!editor.dirty} onClick={editor.discard}>
-            {copy.toolbar.reset}
-          </Button>
+          {editor.canUndo ? (
+            <Button variant="ghost" onClick={editor.undo}>
+              {copy.toolbar.undo}
+            </Button>
+          ) : null}
+          {editor.dirty ? (
+            <Button variant="ghost" onClick={editor.discard}>
+              {copy.toolbar.reset}
+            </Button>
+          ) : null}
+          {simulation ? (
+            <Button
+              variant="ghost"
+              className={cx("wl-yaml-toggle", rightSheet === "yaml" && "wl-yaml-toggle-active")}
+              aria-pressed={rightSheet === "yaml"}
+              onClick={toggleYaml}
+            >
+              <IconCode size={15} aria-hidden="true" />
+              {copy.toolbar.yaml}
+            </Button>
+          ) : null}
           <Button onClick={() => void copyYaml()}>{copy.toolbar.copy}</Button>
           <Button
             variant="primary"
@@ -236,20 +375,7 @@ export function App() {
           </EmptyState>
         </div>
       ) : (
-        <div className="wl-editor">
-          <aside className="wl-side wl-side-left">
-            {simulation ? (
-              <PullList
-                pulls={pulls}
-                selected={selectedPull}
-                onSelect={selectPull}
-                canImport={canImport}
-                importing={busy === "import"}
-                onImport={() => void importPulls()}
-              />
-            ) : null}
-          </aside>
-
+        <div className={cx("wl-workspace", prSheetOpen && "wl-pr-open")}>
           <section className="wl-canvas" aria-label={copy.panel.tabs.node}>
             {graph && replay ? (
               <Canvas
@@ -257,12 +383,23 @@ export function App() {
                 replay={replay}
                 trace={trace}
                 selected={adding ? null : selectedNode}
+                preludeExpanded={preludeExpanded}
+                onTogglePrelude={togglePrelude}
                 onSelect={selectNode}
                 onAdd={startAdding}
               />
             ) : simulation ? (
               <div className="wl-centered">
-                <EmptyState title={copy.canvas.undrawable.title}>{copy.canvas.undrawable.body}</EmptyState>
+                <EmptyState
+                  title={copy.canvas.undrawable.title}
+                  actions={
+                    <Button variant="primary" onClick={toggleYaml}>
+                      {copy.toolbar.yaml}
+                    </Button>
+                  }
+                >
+                  {copy.canvas.undrawable.body}
+                </EmptyState>
               </div>
             ) : (
               <div className="wl-centered">
@@ -271,50 +408,190 @@ export function App() {
             )}
           </section>
 
-          <aside className="wl-side wl-side-right">
-            <SegmentedControl
-              className="wl-tabs"
-              aria-label={copy.panel.tabs.label}
-              value={tab}
-              options={[
-                { value: "node", label: copy.panel.tabs.node },
-                { value: "pull", label: copy.panel.tabs.pull },
-                { value: "yaml", label: copy.panel.tabs.yaml },
-              ]}
-              onChange={setTab}
-            />
-            {tab === "yaml" ? (
-              <YamlPane source={editor.source} errors={simulation?.policy.errors ?? []} onChange={editor.write} />
-            ) : tab === "pull" ? (
-              <PullDetail
-                pull={pull}
-                trace={trace}
-                graph={graph}
-                githubRepo={isFixtures ? null : repo}
-                onSelectNode={selectNode}
-              />
-            ) : graph && replay ? (
-              <Inspector
-                graph={graph}
-                node={node}
-                adding={adding}
-                source={editor.source}
-                gates={me.gates}
-                evaluators={me.evaluators}
-                runner={simulation?.evaluators ?? NO_RUNNER}
-                replay={replay}
-                pulls={pulls}
-                selectedPull={selectedPull}
-                valid={valid}
-                running={busy === "evaluate"}
-                apply={apply}
-                onSelectNode={selectNode}
-                onSelectPull={selectPull}
-                onCancelAdd={() => setAdding(null)}
-                onRunEvaluators={() => void runEvaluators()}
-              />
-            ) : null}
-          </aside>
+          {simulation ? (
+            <div className="wl-hud wl-hud-left">
+              <button
+                type="button"
+                className={cx("wl-hud-btn", prSheetOpen && "wl-hud-btn-active")}
+                aria-expanded={prSheetOpen}
+                aria-label={copy.hud.pullsToggle}
+                onClick={() => setPrSheetOpen((open) => !open)}
+              >
+                <span>{copy.hud.pullsLabel(pulls.length)}</span>
+                {prSheetOpen ? (
+                  <IconChevronUp size={14} aria-hidden="true" />
+                ) : (
+                  <IconChevronDown size={14} aria-hidden="true" />
+                )}
+              </button>
+
+              {pulls.length > 0 ? (
+                <div className="wl-hud-counts">
+                  {(["merge", "escalate", "block", "pending"] as const).map((outcome) =>
+                    counts[outcome] === 0 && outcome === "pending" ? null : (
+                      <span key={outcome} className={`wl-hud-count wl-tone-${outcome}`}>
+                        <strong>{counts[outcome]}</strong> {copy.hud.outcomeShort[outcome]}
+                      </span>
+                    ),
+                  )}
+                </div>
+              ) : null}
+
+              {changedCount > 0 ? (
+                <button
+                  type="button"
+                  className="wl-hud-delta"
+                  title={copy.hud.changedHint}
+                  onClick={() => {
+                    setPrFilter("changed");
+                    setPrSheetOpen(true);
+                  }}
+                >
+                  {copy.hud.changed(changedCount)}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {simulation && pulls.length > 0 ? (
+            <div className="wl-hud wl-hud-right">
+              <span className="wl-hud-eyebrow">{copy.hud.trace}</span>
+              <button
+                type="button"
+                className="wl-hud-icon"
+                aria-label={copy.hud.prevPull}
+                title={copy.hud.prevPull}
+                onClick={() => stepPull(-1)}
+              >
+                <IconChevronLeft size={15} aria-hidden="true" />
+              </button>
+              {pull ? (
+                <>
+                  <button
+                    type="button"
+                    className={cx("wl-hud-trace-pill", rightSheet === "pull" && "wl-hud-btn-active")}
+                    title={copy.hud.openPullDetail}
+                    onClick={() => {
+                      setSelectedNode(null);
+                      setAdding(null);
+                      setRightSheet("pull");
+                    }}
+                  >
+                    <span className="wl-code">#{pull.number}</span>
+                    <span className={`wl-outcome wl-tone-${pull.draft.outcome}`}>
+                      <span className="wl-dot" />
+                      {copy.hud.outcomeShort[pull.draft.outcome]}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="wl-hud-icon"
+                    aria-label={copy.hud.clearTrace}
+                    title={copy.hud.clearTrace}
+                    onClick={() => selectPull(null)}
+                  >
+                    <IconX size={14} aria-hidden="true" />
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="wl-hud-step-prompt" onClick={() => stepPull(1)}>
+                  {copy.hud.stepPrompt}
+                </button>
+              )}
+              <button
+                type="button"
+                className="wl-hud-icon"
+                aria-label={copy.hud.nextPull}
+                title={copy.hud.nextPull}
+                onClick={() => stepPull(1)}
+              >
+                <IconChevronRight size={15} aria-hidden="true" />
+              </button>
+            </div>
+          ) : null}
+
+          {simulation && prSheetOpen ? (
+            <aside className="wl-sheet wl-sheet-left" aria-label={copy.pulls.title}>
+              <div className="wl-sheet-head">
+                <span className="ui-eyebrow">{copy.pulls.title}</span>
+                <button
+                  type="button"
+                  className="wl-sheet-close"
+                  aria-label={copy.hud.closeSheet}
+                  onClick={() => setPrSheetOpen(false)}
+                >
+                  <IconX size={16} aria-hidden="true" />
+                </button>
+              </div>
+              <div className="wl-sheet-body wl-sheet-body-flush">
+                <PullList
+                  pulls={pulls}
+                  selected={selectedPull}
+                  filter={prFilter}
+                  onFilterChange={setPrFilter}
+                  onSelect={selectPull}
+                  canImport={canImport}
+                  importing={busy === "import"}
+                  onImport={() => void importPulls()}
+                />
+              </div>
+            </aside>
+          ) : null}
+
+          {showRightSheet ? (
+            <aside
+              className={cx("wl-sheet wl-sheet-right", rightSheet === "yaml" && "wl-sheet-wide")}
+              aria-label={rightSheetTitle}
+            >
+              <div className="wl-sheet-head">
+                <span className="ui-eyebrow">{rightSheetTitle}</span>
+                <button
+                  type="button"
+                  className="wl-sheet-close"
+                  aria-label={copy.hud.closeSheet}
+                  onClick={closeRightSheet}
+                >
+                  <IconX size={16} aria-hidden="true" />
+                </button>
+              </div>
+              <div className="wl-sheet-body">
+                {rightSheet === "yaml" ? (
+                  <YamlPane source={editor.source} errors={simulation?.policy.errors ?? []} onChange={editor.write} />
+                ) : rightSheet === "pull" ? (
+                  <PullDetail
+                    pull={pull}
+                    trace={trace}
+                    graph={graph}
+                    githubRepo={isFixtures ? null : repo}
+                    onSelectNode={selectNode}
+                  />
+                ) : graph && replay ? (
+                  <Inspector
+                    graph={graph}
+                    node={node}
+                    preludeSelected={preludeSelected}
+                    preludeExpanded={preludeExpanded}
+                    adding={adding}
+                    source={editor.source}
+                    gates={me.gates}
+                    evaluators={me.evaluators}
+                    runner={simulation?.evaluators ?? NO_RUNNER}
+                    replay={replay}
+                    pulls={pulls}
+                    selectedPull={selectedPull}
+                    valid={valid}
+                    running={busy === "evaluate"}
+                    apply={apply}
+                    onSelectNode={selectNode}
+                    onSelectPull={selectPull}
+                    onTogglePrelude={togglePrelude}
+                    onCancelAdd={closeRightSheet}
+                    onRunEvaluators={() => void runEvaluators()}
+                  />
+                ) : null}
+              </div>
+            </aside>
+          ) : null}
         </div>
       )}
     </AppShell>

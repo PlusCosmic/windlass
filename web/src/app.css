@@ -52,32 +52,258 @@ html {
   min-width: 220px;
 }
 
-.wl-editor {
-  display: grid;
-  grid-template-columns: 320px minmax(0, 1fr) 360px;
+.wl-yaml-toggle-active {
+  background: color-mix(in oklab, var(--accent) 14%, var(--surface));
+  color: var(--fg);
+}
+
+.wl-workspace {
+  position: relative;
   height: 100%;
-}
-
-.wl-side {
-  display: flex;
-  flex-direction: column;
   min-height: 0;
-  overflow-y: auto;
-  background: var(--surface);
-}
-
-.wl-side-left {
-  border-right: 1px solid var(--line);
-}
-
-.wl-side-right {
-  border-left: 1px solid var(--line);
+  overflow: hidden;
 }
 
 .wl-canvas {
   position: relative;
+  width: 100%;
+  height: 100%;
   min-width: 0;
   min-height: 0;
+}
+
+/* Floating HUD pills */
+
+.wl-hud {
+  position: absolute;
+  top: 14px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 28px);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius-lg) + 2px);
+  background: color-mix(in oklab, var(--surface) 92%, transparent);
+  backdrop-filter: blur(10px);
+  padding: 5px 10px 5px 6px;
+  box-shadow: 0 8px 24px color-mix(in oklab, var(--shadow) 24%, transparent);
+}
+
+.wl-hud-left {
+  left: 14px;
+}
+
+.wl-hud-right {
+  right: 14px;
+  gap: 4px;
+  padding: 5px 6px 5px 10px;
+}
+
+.wl-hud-eyebrow {
+  color: var(--fg-soft);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-right: 2px;
+}
+
+.wl-hud-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-soft);
+  padding: 4px 9px;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    border-color 120ms,
+    background-color 120ms;
+}
+
+.wl-hud-btn:hover {
+  border-color: var(--track-bg);
+}
+
+.wl-hud-btn-active {
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 16%, var(--surface));
+  color: var(--fg);
+}
+
+.wl-hud-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wl-hud-count {
+  color: var(--tone);
+  font-weight: 600;
+}
+
+.wl-hud-count strong {
+  font-weight: 700;
+}
+
+.wl-hud-delta {
+  border: 1px solid color-mix(in oklab, var(--accent) 55%, var(--line));
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--accent) 16%, var(--surface));
+  padding: 2px 9px;
+  color: var(--fg);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wl-hud-delta:hover {
+  border-color: var(--accent);
+}
+
+.wl-hud-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  padding: 0;
+  color: var(--fg-soft);
+  cursor: pointer;
+}
+
+.wl-hud-icon:hover {
+  background: var(--bg-soft);
+  color: var(--fg);
+}
+
+.wl-hud-trace-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-soft);
+  padding: 3px 8px;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wl-hud-trace-pill:hover {
+  border-color: var(--track-bg);
+}
+
+.wl-hud-step-prompt {
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  padding: 4px 6px;
+  color: var(--fg-soft);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wl-hud-step-prompt:hover {
+  background: var(--bg-soft);
+  color: var(--fg);
+}
+
+/* Floating contextual sheets */
+
+.wl-sheet {
+  position: absolute;
+  top: 62px;
+  bottom: 14px;
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius-lg) + 2px);
+  background: color-mix(in oklab, var(--surface) 96%, transparent);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 14px 36px color-mix(in oklab, var(--shadow) 32%, transparent);
+  overflow: hidden;
+}
+
+.wl-sheet-left {
+  left: 14px;
+  width: min(320px, calc(100vw - 28px));
+}
+
+.wl-sheet-right {
+  right: 14px;
+  width: min(360px, calc(100vw - 28px));
+}
+
+.wl-sheet-wide {
+  width: min(440px, calc(100vw - 28px));
+}
+
+.wl-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in oklab, var(--bg-soft) 55%, var(--surface));
+  padding: 9px 10px 9px 14px;
+}
+
+.wl-sheet-head .ui-eyebrow {
+  margin: 0;
+}
+
+.wl-sheet-close {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  padding: 0;
+  color: var(--fg-soft);
+  cursor: pointer;
+}
+
+.wl-sheet-close:hover {
+  background: var(--bg-soft);
+  color: var(--fg);
+}
+
+.wl-sheet-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.wl-sheet-body-flush {
+  overflow: hidden;
 }
 
 .wl-centered {
@@ -148,23 +374,17 @@ html {
 .wl-pulls {
   display: flex;
   flex-direction: column;
+  flex: 1;
   min-height: 0;
-  padding: 14px 0 0;
 }
 
-.wl-pulls > .ui-empty {
-  margin: 0 14px;
+.wl-pulls-empty {
+  padding: 16px 14px;
 }
 
-.wl-pulls-head {
-  display: grid;
-  gap: 8px;
-  padding: 0 14px 12px;
+.wl-pulls-filters {
+  padding: 10px 12px;
   border-bottom: 1px solid var(--line);
-}
-
-.wl-pulls-head .ui-eyebrow {
-  margin: 0;
 }
 
 .wl-pulls-none {
@@ -229,7 +449,14 @@ html {
 .wl-step-head:focus-visible,
 .wl-gate-choice:focus-visible,
 .wl-add:focus-visible,
-.wl-link:focus-visible {
+.wl-link:focus-visible,
+.wl-hud-btn:focus-visible,
+.wl-hud-delta:focus-visible,
+.wl-hud-icon:focus-visible,
+.wl-hud-trace-pill:focus-visible,
+.wl-hud-step-prompt:focus-visible,
+.wl-sheet-close:focus-visible,
+.wl-prelude-toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -275,16 +502,36 @@ html {
 
 /* Side panel */
 
-.wl-tabs {
-  margin: 12px 14px 0;
-  align-self: flex-start;
-}
-
 .wl-inspector {
   display: grid;
   gap: 16px;
   align-content: start;
   padding: 16px 14px 24px;
+}
+
+.wl-prelude-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wl-prelude-item {
+  display: grid;
+  gap: 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  padding: 10px 12px;
+}
+
+.wl-prelude-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
 }
 
 .wl-inspector > header .ui-eyebrow {
@@ -659,8 +906,8 @@ html {
 }
 
 .wl-yaml-text {
-  /* As tall as the panel allows: the whole policy is usually on screen. */
-  min-height: max(320px, calc(100vh - 250px));
+  /* As tall as the floating sheet allows: the whole policy is usually on screen. */
+  min-height: max(260px, calc(100vh - 300px));
   height: 100%;
   line-height: 1.5;
   white-space: pre;
@@ -741,6 +988,49 @@ html {
 .wl-node-start,
 .wl-node-router {
   background: var(--bg-soft);
+}
+
+.wl-node-prelude {
+  border-style: dashed;
+  border-left-style: solid;
+  background: color-mix(in oklab, var(--bg-soft) 72%, var(--surface));
+}
+
+.wl-prelude-toggle {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  padding: 2px 9px;
+  color: var(--fg-soft);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: all;
+  transition:
+    border-color 120ms,
+    color 120ms;
+}
+
+.wl-prelude-toggle:hover {
+  border-color: var(--accent);
+  color: var(--fg);
+}
+
+.wl-always-group {
+  box-sizing: border-box;
+  border: 1px dashed color-mix(in oklab, var(--track-bg) 70%, var(--line));
+  border-radius: calc(var(--radius-lg) + 4px);
+  background: color-mix(in oklab, var(--surface) 45%, transparent);
+  pointer-events: none;
 }
 
 .wl-node-start {
@@ -1005,8 +1295,21 @@ html {
   color: var(--fill-ink);
 }
 
-@media (max-width: 1100px) {
-  .wl-editor {
-    grid-template-columns: 260px minmax(0, 1fr) 320px;
+.wl-workspace.wl-pr-open .react-flow__controls {
+  left: 344px;
+  transition: left 150ms ease;
+}
+
+.wl-workspace .react-flow__controls {
+  transition: left 150ms ease;
+}
+
+@media (max-width: 900px) {
+  .wl-hud-counts {
+    display: none;
+  }
+
+  .wl-workspace.wl-pr-open .react-flow__controls {
+    left: 15px;
   }
 }

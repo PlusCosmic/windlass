@@ -1,14 +1,13 @@
 import { Button, Chip, ChipRow, cx, EmptyState } from "@pluscosmic/ui";
 import { IconExternalLink } from "@tabler/icons-react";
-import { useState } from "react";
 import type { EvaluatorRecord } from "../../src/decision";
 import type { FlowGraph, Trace } from "../../src/graph";
 import type { SimulatedPull } from "./api";
 import { copy } from "./copy/app";
 import { formatConfidence } from "./evaluators";
-import { countOutcomes } from "./trace";
 
 type Outcome = SimulatedPull["draft"]["outcome"];
+export type PullFilter = "all" | "changed";
 
 function OutcomeMark({ outcome }: { outcome: Outcome }) {
   return (
@@ -22,6 +21,8 @@ function OutcomeMark({ outcome }: { outcome: Outcome }) {
 interface PullListProps {
   pulls: SimulatedPull[];
   selected: number | null;
+  filter: PullFilter;
+  onFilterChange: (next: PullFilter) => void;
   onSelect: (number: number | null) => void;
   /** Shown when there are no pull requests: whether importing can work, and how to start it. */
   canImport: boolean;
@@ -29,15 +30,22 @@ interface PullListProps {
   onImport: () => void;
 }
 
-export function PullList({ pulls, selected, onSelect, canImport, importing, onImport }: PullListProps) {
-  const [filter, setFilter] = useState<"all" | "changed">("all");
+export function PullList({
+  pulls,
+  selected,
+  filter,
+  onFilterChange,
+  onSelect,
+  canImport,
+  importing,
+  onImport,
+}: PullListProps) {
   const changed = pulls.filter((pull) => pull.current.outcome !== pull.draft.outcome);
   const shown = filter === "changed" ? changed : pulls;
-  const counts = countOutcomes(pulls, "draft");
 
   if (pulls.length === 0) {
     return (
-      <div className="wl-pulls">
+      <div className="wl-pulls wl-pulls-empty">
         <EmptyState
           title={copy.pulls.empty.title}
           actions={
@@ -56,28 +64,16 @@ export function PullList({ pulls, selected, onSelect, canImport, importing, onIm
 
   return (
     <div className="wl-pulls">
-      <header className="wl-pulls-head">
-        <h2 className="ui-eyebrow">{copy.pulls.title}</h2>
-        <p className="wl-muted">{copy.pulls.replayed(pulls.length)}</p>
-        <div className="wl-tally">
-          {(["merge", "escalate", "block", "pending"] as const).map((outcome) =>
-            counts[outcome] === 0 && outcome === "pending" ? null : (
-              <span key={outcome} className={`wl-tally-item wl-tone-${outcome}`}>
-                <strong>{counts[outcome]}</strong>
-                {copy.outcome[outcome]}
-              </span>
-            ),
-          )}
-        </div>
+      <div className="wl-pulls-filters">
         <ChipRow aria-label={copy.pulls.filter.label}>
-          <Chip active={filter === "all"} onClick={() => setFilter("all")}>
+          <Chip active={filter === "all"} onClick={() => onFilterChange("all")}>
             {copy.pulls.filter.all} · {pulls.length}
           </Chip>
-          <Chip active={filter === "changed"} onClick={() => setFilter("changed")}>
+          <Chip active={filter === "changed"} onClick={() => onFilterChange("changed")}>
             {copy.pulls.filter.changed} · {changed.length}
           </Chip>
         </ChipRow>
-      </header>
+      </div>
       {shown.length === 0 ? <p className="wl-muted wl-pulls-none">{copy.pulls.noneChanged}</p> : null}
       <ul className="wl-pull-list">
         {shown.map((pull) => {
