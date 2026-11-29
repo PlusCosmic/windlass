@@ -1,4 +1,4 @@
-import { Button, EmptyState, Field, Input, Notice, SegmentedControl, Select } from "@pluscosmic/ui";
+import { Button, Field, Input, Notice, SegmentedControl, Select } from "@pluscosmic/ui";
 import { useState } from "react";
 import { laneEnd, type FlowGraph, type FlowNode } from "../../src/graph";
 import { readGate, type PolicyEdit } from "../../src/policy/edit";
@@ -8,14 +8,18 @@ import type { AddTarget } from "./Canvas";
 import { copy } from "./copy/app";
 import { AddEvaluator, EvaluatorInspector } from "./EvaluatorInspector";
 import { Problems } from "./Problems";
-import { countOutcomes, undefinedCategories, type Replay } from "./trace";
+import { undefinedCategories, type Replay } from "./trace";
 
 type GateNode = Extract<FlowNode, { kind: "gate" }>;
 type OutcomeNode = Extract<FlowNode, { kind: "outcome" }>;
 
+const BUILTIN_CHECKS = ["policy", "protected_paths", "intent"] as const;
+
 interface InspectorProps {
   graph: FlowGraph;
   node: FlowNode | null;
+  preludeSelected: boolean;
+  preludeExpanded: boolean;
   adding: AddTarget | null;
   source: string;
   gates: GateInfo[];
@@ -33,6 +37,7 @@ interface InspectorProps {
   apply: (edit: PolicyEdit) => boolean;
   onSelectNode: (id: string | null) => void;
   onSelectPull: (number: number) => void;
+  onTogglePrelude: () => void;
   onCancelAdd: () => void;
   /** Asks the runner about every stored pull request with no answer under the draft. */
   onRunEvaluators: () => void;
@@ -70,34 +75,56 @@ function OffPath({ numbers, onSelectPull }: { numbers: number[]; onSelectPull: (
   );
 }
 
-function Summary({ pulls }: { pulls: SimulatedPull[] }) {
-  if (pulls.length === 0) return <p className="wl-muted">{copy.inspector.summaryNone}</p>;
-  const before = countOutcomes(pulls, "current");
-  const after = countOutcomes(pulls, "draft");
+/** Inspector for the collapsed Engine checks prelude: lists all 3 built-ins with their stopped counts and PR links. */
+function PreludeInspector({
+  replay,
+  preludeExpanded,
+  onTogglePrelude,
+  onSelectPull,
+}: {
+  replay: Replay;
+  preludeExpanded: boolean;
+  onTogglePrelude: () => void;
+  onSelectPull: (number: number) => void;
+}) {
   return (
-    <table className="wl-summary">
-      <thead>
-        <tr>
-          <th />
-          <th>{copy.inspector.before}</th>
-          <th>{copy.inspector.after}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {(["merge", "escalate", "block", "pending"] as const).map((outcome) =>
-          before[outcome] + after[outcome] === 0 && outcome === "pending" ? null : (
-            <tr key={outcome} className={after[outcome] !== before[outcome] ? "wl-changed" : undefined}>
-              <th>
-                <span className={`wl-dot wl-tone-${outcome}`} />
-                {copy.outcome[outcome]}
-              </th>
-              <td>{before[outcome]}</td>
-              <td>{after[outcome]}</td>
-            </tr>
-          ),
-        )}
-      </tbody>
-    </table>
+    <div className="wl-inspector">
+      <header>
+        <p className="ui-eyebrow">{copy.inspector.prelude.eyebrow}</p>
+        <h2 className="wl-heading">{copy.inspector.prelude.title}</h2>
+        <p className="wl-muted">{copy.inspector.prelude.body}</p>
+      </header>
+      <ol className="wl-prelude-list">
+        {BUILTIN_CHECKS.map((check) => {
+          const off = replay.nodes[check]?.off ?? [];
+          return (
+            <li key={check} className="wl-prelude-item">
+              <div className="wl-prelude-item-head">
+                <strong>{copy.canvas.builtin[check].title}</strong>
+                {off.length > 0 ? (
+                  <span className="wl-node-count">{copy.inspector.prelude.stopped(off.length)}</span>
+                ) : null}
+              </div>
+              <p className="wl-muted">{copy.inspector.builtin[check]}</p>
+              {off.length > 0 ? (
+                <div className="wl-pull-links">
+                  {off.map((number) => (
+                    <button key={number} type="button" className="wl-link" onClick={() => onSelectPull(number)}>
+                      #{number}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
+      </ol>
+      <div>
+        <Button size="sm" onClick={onTogglePrelude}>
+          {preludeExpanded ? copy.inspector.prelude.collapseAction : copy.inspector.prelude.expandAction}
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -393,7 +420,21 @@ function LaneInspector({ node, props }: { node: OutcomeNode; props: InspectorPro
 }
 
 export function Inspector(props: InspectorProps) {
-  const { node, adding, graph, gates, replay, pulls, apply, onSelectNode, onSelectPull, onCancelAdd } = props;
+  const {
+    node,
+    preludeSelected,
+    preludeExpanded,
+    adding,
+    graph,
+    gates,
+    replay,
+    pulls,
+    apply,
+    onSelectNode,
+    onSelectPull,
+    onTogglePrelude,
+    onCancelAdd,
+  } = props;
 
   if (adding) {
     return (
@@ -411,16 +452,19 @@ export function Inspector(props: InspectorProps) {
     );
   }
 
-  if (!node || node.kind === "start") {
+  if (preludeSelected) {
     return (
-      <div className="wl-inspector">
-        <section className="wl-section">
-          <h3 className="ui-eyebrow">{copy.inspector.summaryTitle}</h3>
-          <Summary pulls={pulls} />
-        </section>
-        <EmptyState title={copy.inspector.empty.title}>{copy.inspector.empty.body}</EmptyState>
-      </div>
+      <PreludeInspector
+        replay={replay}
+        preludeExpanded={preludeExpanded}
+        onTogglePrelude={onTogglePrelude}
+        onSelectPull={onSelectPull}
+      />
     );
+  }
+
+  if (!node || node.kind === "start") {
+    return null;
   }
 
   switch (node.kind) {

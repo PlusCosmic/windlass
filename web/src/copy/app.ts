@@ -35,6 +35,7 @@ export const copy = {
     invalid: "Draft is invalid",
     undo: "Undo",
     reset: "Discard draft",
+    yaml: "YAML",
     copy: "Copy YAML",
     copied: "Policy copied",
     propose: "Open pull request",
@@ -42,6 +43,26 @@ export const copy = {
     proposed: "Pull request opened",
     view: "View",
     proposeDevHint: "Dev mode never writes to GitHub. Copy the YAML instead.",
+  },
+
+  hud: {
+    pullsLabel: (count: number) => `PRs · ${count}`,
+    pullsToggle: "Toggle pull requests",
+    changed: (count: number) => `${count} changed`,
+    changedHint: "Filter pull requests whose outcome changed under the draft",
+    trace: "Trace",
+    stepPrompt: "Step PRs",
+    prevPull: "Previous pull request",
+    nextPull: "Next pull request",
+    clearTrace: "Clear traced pull request",
+    openPullDetail: "Open pull request details",
+    closeSheet: "Close panel",
+    outcomeShort: {
+      merge: "merge",
+      escalate: "escalate",
+      block: "block",
+      pending: "pending",
+    },
   },
 
   pulls: {
@@ -79,6 +100,14 @@ export const copy = {
   canvas: {
     start: "Pull request",
     startHint: "opened or updated",
+    prelude: {
+      eyebrow: "Built-in · 3",
+      title: "Engine checks",
+      hint: "Loads · .windlass/ · Intent",
+      stoppedAt: (check: string) => `Stopped at ${check}`,
+      expand: "Expand 3 checks",
+      collapse: "Collapse",
+    },
     builtin: {
       policy: { title: "Policy loads", hint: "from the base branch" },
       protected_paths: { title: "Policy untouched", hint: "nothing under .windlass/" },
@@ -160,6 +189,14 @@ export const copy = {
         "The pull request declares a category in a fenced windlass block in its description. It's a claim to verify: a missing or malformed block escalates.",
     },
     builtinFixed: "Built into the engine. It can't be removed or changed here.",
+    prelude: {
+      eyebrow: "Engine prelude",
+      title: "Built-in checks",
+      body: "Always run first on every pull request, before your policy's gates. Any failure escalates.",
+      expandAction: "Expand on canvas",
+      collapseAction: "Collapse on canvas",
+      stopped: (count: number) => `${count} stopped`,
+    },
     router: {
       body: "Sends each pull request to the lane of the category it declared.",
       fallback: "A category the policy doesn't define",

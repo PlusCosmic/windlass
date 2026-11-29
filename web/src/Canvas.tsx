@@ -1,4 +1,4 @@
-import { IconAlertTriangle, IconPlus } from "@tabler/icons-react";
+import { IconAlertTriangle, IconChevronDown, IconChevronUp, IconPlus } from "@tabler/icons-react";
 import {
   Background,
   BaseEdge,
@@ -16,14 +16,18 @@ import {
 } from "@xyflow/react";
 import { cx, useAppearance } from "@pluscosmic/ui";
 import { memo, useEffect, useMemo } from "react";
-import { ROUTER_NODE, type FlowGraph, type FlowNode, type Trace, type TraceStatus } from "../../src/graph";
+import { ROUTER_NODE, START_NODE, type FlowGraph, type FlowNode, type Trace, type TraceStatus } from "../../src/graph";
 import { copy } from "./copy/app";
 import { formatConfidence } from "./evaluators";
-import { layoutGraph } from "./layout";
+import { layoutGraph, PRELUDE_NODE } from "./layout";
 import type { NodeTally, Replay } from "./trace";
 
 /** What the "+" on an edge adds to: a category's gates and evaluators, or the always-gates (null). */
 export type AddTarget = { category: string | null };
+
+const BUILTIN_CHECKS = ["policy", "protected_paths", "intent"] as const;
+const PRELUDE_IDS = new Set<string>([START_NODE, ...BUILTIN_CHECKS]);
+const ALWAYS_GROUP_ID = "__always_group__";
 
 interface CanvasProps {
   graph: FlowGraph;
@@ -31,19 +35,41 @@ interface CanvasProps {
   /** The selected pull request's path; null when none is selected. */
   trace: Trace | null;
   selected: string | null;
+  preludeExpanded: boolean;
+  onTogglePrelude: () => void;
   onSelect: (id: string | null) => void;
   onAdd: (target: AddTarget) => void;
 }
 
-type NodeData = {
+type PolicyNodeData = {
   node: FlowNode;
   width: number;
   height: number;
+  targetPosition: Position | null;
+  sourcePosition: Position | null;
   status: TraceStatus | null;
   /** A pull request is selected and never reached this node. */
   dimmed: boolean;
   tally: NodeTally | null;
   selected: boolean;
+  /** Shown beneath the last expanded built-in node so the prelude can fold back up inline. */
+  onCollapsePrelude?: () => void;
+};
+
+type PreludeNodeData = {
+  width: number;
+  height: number;
+  offCount: number;
+  status: TraceStatus | null;
+  failedCheck: (typeof BUILTIN_CHECKS)[number] | null;
+  dimmed: boolean;
+  selected: boolean;
+  onExpand: () => void;
+};
+
+type GroupNodeData = {
+  width: number;
+  height: number;
 };
 
 type EdgeData = {
@@ -55,7 +81,10 @@ type EdgeData = {
   onAdd: (target: AddTarget) => void;
 };
 
-type CanvasNode = Node<NodeData, "policy">;
+type PolicyCanvasNode = Node<PolicyNodeData, "policy">;
+type PreludeCanvasNode = Node<PreludeNodeData, "prelude">;
+type GroupCanvasNode = Node<GroupNodeData, "alwaysGroup">;
+type CanvasNode = PolicyCanvasNode | PreludeCanvasNode | GroupCanvasNode;
 type CanvasEdge = Edge<EdgeData, "flow">;
 
 function summarize(args: unknown): string {
@@ -70,10 +99,9 @@ function summarize(args: unknown): string {
   return String(args);
 }
 
-const PolicyNode = memo(function PolicyNode({ data }: NodeProps<CanvasNode>) {
-  const { node, width, height, status, dimmed, tally, selected } = data;
-  // The trunk runs down the page; the router turns the flow to the right, along the lanes.
-  const inTrunk = node.lane === null && node.kind !== "outcome";
+const PolicyNode = memo(function PolicyNode({ data }: NodeProps<PolicyCanvasNode>) {
+  const { node, width, height, targetPosition, sourcePosition, status, dimmed, tally, selected, onCollapsePrelude } =
+    data;
   const off = tally?.off.length ?? 0;
   const notRun = tally?.notRun ?? 0;
 
@@ -131,9 +159,7 @@ const PolicyNode = memo(function PolicyNode({ data }: NodeProps<CanvasNode>) {
       )}
       style={{ width, height }}
     >
-      {node.kind !== "start" ? (
-        <Handle type="target" position={inTrunk ? Position.Top : Position.Left} isConnectable={false} />
-      ) : null}
+      {targetPosition ? <Handle type="target" position={targetPosition} isConnectable={false} /> : null}
       <div className="wl-node-head">
         {eyebrow ? <span className="wl-node-eyebrow">{eyebrow}</span> : null}
         {status ? <span className="wl-node-status">{copy.canvas.status[status]}</span> : null}
@@ -157,27 +183,83 @@ const PolicyNode = memo(function PolicyNode({ data }: NodeProps<CanvasNode>) {
       ) : tag ? (
         <div className={cx("wl-node-tag", `wl-tag-${tag.tone}`)}>{tag.text}</div>
       ) : null}
-      {node.kind !== "outcome" ? (
-        <Handle
-          type="source"
-          position={inTrunk && node.kind !== "router" ? Position.Bottom : Position.Right}
-          isConnectable={false}
-        />
+      {sourcePosition ? <Handle type="source" position={sourcePosition} isConnectable={false} /> : null}
+      {onCollapsePrelude ? (
+        <button
+          type="button"
+          className="wl-prelude-toggle nodrag nopan"
+          onClick={(event) => {
+            event.stopPropagation();
+            onCollapsePrelude();
+          }}
+        >
+          {copy.canvas.prelude.collapse}
+          <IconChevronUp size={12} aria-hidden="true" />
+        </button>
       ) : null}
     </div>
   );
 });
 
-/** How far right of the router its edges turn towards their rows. */
+const PreludeNode = memo(function PreludeNode({ data }: NodeProps<PreludeCanvasNode>) {
+  const { width, height, offCount, status, failedCheck, dimmed, selected, onExpand } = data;
+  const detail = failedCheck
+    ? copy.canvas.prelude.stoppedAt(copy.canvas.builtin[failedCheck].title)
+    : copy.canvas.prelude.hint;
+
+  return (
+    <div
+      className={cx(
+        "wl-node",
+        "wl-node-prelude",
+        status && `wl-status-${status}`,
+        dimmed && "wl-dimmed",
+        selected && "wl-selected",
+      )}
+      style={{ width, height }}
+    >
+      <div className="wl-node-head">
+        <span className="wl-node-eyebrow">{copy.canvas.prelude.eyebrow}</span>
+        {status ? <span className="wl-node-status">{copy.canvas.status[status]}</span> : null}
+        {!status && offCount > 0 ? (
+          <span className="wl-node-count" title={copy.canvas.failing(offCount)}>
+            {copy.canvas.count(offCount)}
+          </span>
+        ) : null}
+      </div>
+      <div className="wl-node-title">{copy.canvas.prelude.title}</div>
+      <div className="wl-node-detail">{detail}</div>
+      <div className="wl-node-tag wl-tag-escalate">{copy.canvas.builtinFail}</div>
+      <Handle type="source" position={Position.Right} isConnectable={false} />
+      <button
+        type="button"
+        className="wl-prelude-toggle nodrag nopan"
+        onClick={(event) => {
+          event.stopPropagation();
+          onExpand();
+        }}
+      >
+        {copy.canvas.prelude.expand}
+        <IconChevronDown size={12} aria-hidden="true" />
+      </button>
+    </div>
+  );
+});
+
+const GroupNode = memo(function GroupNode({ data }: NodeProps<GroupCanvasNode>) {
+  return <div className="wl-always-group" style={{ width: data.width, height: data.height }} aria-hidden="true" />;
+});
+
+/** How far right of a source node its stepped edge turns towards the target row. */
 const COMB = 22;
 
 /**
- * Straight down the trunk and straight along a lane. From the router: out, up or down to the target's row,
- * then along it, so its edges fan out in a tidy comb.
+ * Straight down a vertical stack or straight along a row. When moving to another
+ * row: out horizontally, bend vertically to the target row, then along it.
  */
 function elbow(sx: number, sy: number, tx: number, ty: number): string {
-  if (Math.abs(sx - tx) < 1) return `M ${sx} ${sy} V ${ty}`;
-  if (Math.abs(sy - ty) < 1) return `M ${sx} ${sy} H ${tx}`;
+  if (Math.abs(sx - tx) < 4) return `M ${sx} ${sy} V ${ty}`;
+  if (Math.abs(sy - ty) < 4) return `M ${sx} ${sy} H ${tx}`;
   const bend = sx + COMB;
   const radius = Math.min(10, Math.abs(ty - sy) / 2);
   const down = ty > sy ? 1 : -1;
@@ -202,8 +284,6 @@ const FlowEdgeView = memo(function FlowEdgeView({
   if (!data) return null;
   const fromRouter = source === ROUTER_NODE;
   const vertical = Math.abs(sourceX - targetX) < 1;
-  // The category's name sits on the edge's last stretch, just past the comb. The "+" sits just before the node
-  // that follows the gate list, wherever that node is.
   const labelX = sourceX + COMB + 10;
   const add = vertical ? { x: targetX, y: targetY - 20 } : { x: targetX - 22, y: targetY };
 
@@ -240,71 +320,184 @@ const FlowEdgeView = memo(function FlowEdgeView({
   );
 });
 
-const nodeTypes = { policy: PolicyNode };
-/** Fit the whole policy, but never blow a small one up past its natural size. */
+const nodeTypes = { policy: PolicyNode, prelude: PreludeNode, alwaysGroup: GroupNode };
+/** Fit the whole policy cleanly without blowing small policies up past 1x. */
 const FIT = { padding: 0.06, maxZoom: 1 };
 const edgeTypes = { flow: FlowEdgeView };
 
-function Flow({ graph, replay, trace, selected, onSelect, onAdd }: CanvasProps) {
-  const { theme } = useAppearance();
-  const { fitView } = useReactFlow();
-  const layout = useMemo(() => layoutGraph(graph), [graph]);
+/** Combines the 3 built-in checks into one status + off-path count for the collapsed prelude node. */
+function summarizePrelude(
+  replay: Replay,
+  trace: Trace | null,
+): {
+  offCount: number;
+  status: TraceStatus | null;
+  failedCheck: (typeof BUILTIN_CHECKS)[number] | null;
+} {
+  const off = new Set<number>();
+  for (const id of BUILTIN_CHECKS) {
+    for (const pr of replay.nodes[id]?.off ?? []) off.add(pr);
+  }
+  if (!trace) return { offCount: off.size, status: null, failedCheck: null };
 
-  const nodes = useMemo<CanvasNode[]>(
-    () =>
-      graph.nodes.map((node) => ({
+  for (const id of BUILTIN_CHECKS) {
+    const s = trace.nodes[id];
+    if (s === "fail" || s === "error") return { offCount: off.size, status: s, failedCheck: id };
+  }
+  const anyReached = BUILTIN_CHECKS.some((id) => id in trace.nodes) || START_NODE in trace.nodes;
+  return { offCount: off.size, status: anyReached ? "pass" : null, failedCheck: null };
+}
+
+function handlePositions(
+  node: FlowNode,
+  alwaysCount: number,
+): { targetPosition: Position | null; sourcePosition: Position | null } {
+  if (node.kind === "start") return { targetPosition: null, sourcePosition: Position.Bottom };
+  if (node.kind === "builtin") {
+    return {
+      targetPosition: Position.Top,
+      sourcePosition: node.check === "intent" ? Position.Right : Position.Bottom,
+    };
+  }
+  if (node.kind === "gate" && node.lane === null) {
+    const isFirst = node.ref.index === 0;
+    const isLast = node.ref.index === alwaysCount - 1;
+    return {
+      targetPosition: isFirst ? Position.Left : Position.Top,
+      sourcePosition: isLast ? Position.Right : Position.Bottom,
+    };
+  }
+  if (node.kind === "outcome") return { targetPosition: Position.Left, sourcePosition: null };
+  return { targetPosition: Position.Left, sourcePosition: Position.Right };
+}
+
+function Flow({ graph, replay, trace, selected, preludeExpanded, onTogglePrelude, onSelect, onAdd }: CanvasProps) {
+  const { theme } = useAppearance();
+  const { fitView, getViewport, setViewport } = useReactFlow();
+  const layout = useMemo(() => layoutGraph(graph, { preludeExpanded }), [graph, preludeExpanded]);
+
+  const nodes = useMemo<CanvasNode[]>(() => {
+    const result: CanvasNode[] = [];
+    const alwaysCount = graph.nodes.filter((n) => n.kind === "gate" && n.lane === null).length;
+
+    if (layout.alwaysGroup) {
+      result.push({
+        id: ALWAYS_GROUP_ID,
+        type: "alwaysGroup",
+        position: { x: layout.alwaysGroup.x, y: layout.alwaysGroup.y },
+        data: { width: layout.alwaysGroup.width, height: layout.alwaysGroup.height },
+        draggable: false,
+        connectable: false,
+        selectable: false,
+        focusable: false,
+        zIndex: -1,
+      });
+    }
+
+    if (!preludeExpanded) {
+      const box = layout.boxes[PRELUDE_NODE];
+      if (box) {
+        const summary = summarizePrelude(replay, trace);
+        result.push({
+          id: PRELUDE_NODE,
+          type: "prelude",
+          position: { x: box.x, y: box.y },
+          data: {
+            width: box.width,
+            height: box.height,
+            offCount: summary.offCount,
+            status: summary.status,
+            failedCheck: summary.failedCheck,
+            dimmed: trace !== null && summary.status === null,
+            selected: selected === PRELUDE_NODE,
+            onExpand: onTogglePrelude,
+          },
+          draggable: false,
+          connectable: false,
+          selectable: false,
+        });
+      }
+    }
+
+    for (const node of graph.nodes) {
+      if (!preludeExpanded && PRELUDE_IDS.has(node.id)) continue;
+      const box = layout.boxes[node.id];
+      if (!box) continue;
+      const { targetPosition, sourcePosition } = handlePositions(node, alwaysCount);
+      result.push({
         id: node.id,
         type: "policy",
-        position: { x: layout.boxes[node.id]?.x ?? 0, y: layout.boxes[node.id]?.y ?? 0 },
+        position: { x: box.x, y: box.y },
         data: {
           node,
-          width: layout.boxes[node.id]?.width ?? 0,
-          height: layout.boxes[node.id]?.height ?? 0,
+          width: box.width,
+          height: box.height,
+          targetPosition,
+          sourcePosition,
           status: trace?.nodes[node.id] ?? null,
           dimmed: trace !== null && !(node.id in trace.nodes),
           tally: replay.nodes[node.id] ?? null,
           selected: selected === node.id,
+          onCollapsePrelude:
+            preludeExpanded && node.kind === "builtin" && node.check === "intent" ? onTogglePrelude : undefined,
         },
         draggable: false,
         connectable: false,
         // Selection is ours: one node at a time, kept in the editor's state.
         selectable: false,
-      })),
-    [graph, layout, trace, replay, selected],
-  );
+      });
+    }
 
-  const edges = useMemo<CanvasEdge[]>(
-    () =>
-      graph.edges.map((edge) => {
-        const add = edge.id in layout.addOn ? { category: layout.addOn[edge.id] ?? null } : null;
-        const active = trace?.edges.includes(edge.id) ?? false;
-        return {
-          id: edge.id,
-          source: edge.source,
-          target: edge.target,
-          type: "flow",
-          focusable: false,
-          selectable: false,
-          zIndex: active ? 1 : 0,
-          data: {
-            label: edge.label ?? null,
-            count: trace === null && edge.source === ROUTER_NODE ? (replay.edges[edge.id] ?? 0) : null,
-            active,
-            dimmed: trace !== null && !active,
-            add,
-            onAdd,
-          },
-        };
-      }),
-    [graph, layout, trace, replay, onAdd],
-  );
+    return result;
+  }, [graph, layout, trace, replay, selected, preludeExpanded, onTogglePrelude]);
 
-  // Refit when the policy's shape changes (a lane or gate added), not when a selection does.
-  const shape = `${graph.nodes.length}:${graph.lanes.join(",")}`;
+  const edges = useMemo<CanvasEdge[]>(() => {
+    const result: CanvasEdge[] = [];
+    for (const edge of graph.edges) {
+      if (!preludeExpanded && PRELUDE_IDS.has(edge.source) && PRELUDE_IDS.has(edge.target)) continue;
+      const source = !preludeExpanded && edge.source === "intent" ? PRELUDE_NODE : edge.source;
+      const add = edge.id in layout.addOn ? { category: layout.addOn[edge.id] ?? null } : null;
+      const active = trace?.edges.includes(edge.id) ?? false;
+      result.push({
+        id: edge.id,
+        source,
+        target: edge.target,
+        type: "flow",
+        focusable: false,
+        selectable: false,
+        zIndex: active ? 1 : 0,
+        data: {
+          label: edge.label ?? null,
+          count: trace === null && edge.source === ROUTER_NODE ? (replay.edges[edge.id] ?? 0) : null,
+          active,
+          dimmed: trace !== null && !active,
+          add,
+          onAdd,
+        },
+      });
+    }
+    return result;
+  }, [graph, layout, trace, replay, preludeExpanded, onAdd]);
+
+  // Refit when the policy's shape or prelude expansion changes, not when a selection does.
+  const shape = `${graph.nodes.length}:${graph.lanes.join(",")}:${preludeExpanded}`;
   useEffect(() => {
-    const frame = requestAnimationFrame(() => void fitView({ ...FIT, duration: 200 }));
+    const frame = requestAnimationFrame(() => void fitView({ ...FIT, duration: 220 }));
     return () => cancelAnimationFrame(frame);
   }, [shape, fitView]);
+
+  // If selecting a node would leave it behind the floating right sheet, pan just enough to keep it in view.
+  useEffect(() => {
+    if (!selected) return;
+    const box = layout.boxes[selected];
+    if (!box) return;
+    const { x, y, zoom } = getViewport();
+    const rightEdge = (box.x + box.width) * zoom + x;
+    const safeRight = window.innerWidth - 396;
+    if (safeRight > 260 && rightEdge > safeRight) {
+      void setViewport({ x: x - (rightEdge - safeRight), y, zoom }, { duration: 200 });
+    }
+  }, [selected, layout, getViewport, setViewport]);
 
   return (
     <ReactFlow
@@ -320,7 +513,9 @@ function Flow({ graph, replay, trace, selected, onSelect, onAdd }: CanvasProps) 
       nodesDraggable={false}
       nodesConnectable={false}
       elementsSelectable={false}
-      onNodeClick={(_, node) => onSelect(node.id)}
+      onNodeClick={(_, node) => {
+        if (node.type !== "alwaysGroup") onSelect(node.id);
+      }}
       onPaneClick={() => onSelect(null)}
     >
       <Background gap={24} size={1} />
