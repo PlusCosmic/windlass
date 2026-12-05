@@ -7,9 +7,9 @@ import type { ModelBackend } from "./runner.js";
 /** The one tool the CLI may offer the model: the one it returns its structured answer through. */
 const ANSWER_TOOL = "StructuredOutput";
 
-/** Says the model was never asked: signed out, or the plan's usage limit is spent. */
+/** Says the model was never asked: signed out, rejected credentials, or the plan's usage limit is spent. */
 const UNAVAILABLE =
-  /not logged in|\/login|usage limit|session limit|weekly limit|rate limit|credit balance|overloaded/i;
+  /not logged in|\/login|failed to authenticate|\b401\b|usage limit|session limit|weekly limit|rate limit|credit balance|overloaded/i;
 
 /** What the backend uses of the Agent SDK, so tests can stand in for it. */
 export type QueryFn = (input: { prompt: string; options: Record<string, unknown> }) => AsyncIterable<SdkMessage>;
@@ -107,6 +107,8 @@ export function claudeBackend(options: { env?: NodeJS.ProcessEnv; query?: QueryF
   };
 }
 
+const CREDENTIALS = new Set(["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]);
+
 /** The CLI's whole environment: where it is, where it may write, and its own credential. */
 function cliEnvironment(env: NodeJS.ProcessEnv): Record<string, string> {
   // Either credential works: a subscription's token from `claude setup-token`, or an API key.
@@ -122,7 +124,10 @@ function cliEnvironment(env: NodeJS.ProcessEnv): Record<string, string> {
   ];
   const out: Record<string, string> = { CLAUDE_AGENT_SDK_CLIENT_APP: "windlass-runner" };
   for (const name of keep) {
-    const value = env[name];
+    const raw = env[name];
+    if (!raw) continue;
+    // Tokens copied out of a terminal often pick up wrapped line breaks or trailing spaces.
+    const value = CREDENTIALS.has(name) ? raw.replace(/[\r\n]+/g, "").trim() : raw;
     if (value) out[name] = value;
   }
   return out;

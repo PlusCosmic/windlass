@@ -258,6 +258,7 @@ export const copy = {
           `Answered ${verdict} at ${confidence}, below the ${needed} it needs.`,
         moreEvidence: (count: number) => `(and ${count} more)`,
         run: (count: number) => `Run on ${count} pull request${count === 1 ? "" : "s"}`,
+        retry: (count: number) => `Retry ${count} failed pull request${count === 1 ? "" : "s"}`,
         nothingToRun: "Nothing left to run",
         asking: "Asking…",
         asked: (count: number) =>

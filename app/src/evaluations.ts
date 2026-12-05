@@ -5,8 +5,9 @@ import {
   NOT_RUN_NO_RUNNER,
   NOT_RUN_WAITING,
   PROMPT_VERSION,
+  touchedPaths,
+  validateVerdict,
   VERDICT_JSON_SCHEMA,
-  VerdictSchema,
   type EvaluatorRequest,
   type EvaluatorResponse,
   type EvaluatorRunner,
@@ -50,6 +51,7 @@ interface Pending {
   job: EvaluationJob;
   key: string;
   evaluator: string;
+  changedPaths: Set<string>;
   installationId: number | null;
   runnerId: number | null;
   claimedAt: number | null;
@@ -111,8 +113,13 @@ export class Evaluations {
     return {
       run: async (request) => {
         const key = this.key(request);
+        const changedPaths = new Set(request.facts.files.flatMap(touchedPaths));
         const stored = this.store.getVerdict(key);
-        if (stored) return stored;
+        if (stored) {
+          const validated = validateVerdict(stored.output, changedPaths);
+          if (validated.ok) return stored;
+          if (mode === "cached") throw new Error(validated.reason);
+        }
 
         const inFlight = this.byKey.get(key);
         if (mode === "cached") {
@@ -124,7 +131,7 @@ export class Evaluations {
         if (!inFlight && !this.status(installationId).online) {
           throw new EvaluatorNotRun(NOT_RUN_NO_RUNNER);
         }
-        const pending = inFlight ?? this.enqueue(key, request, installationId);
+        const pending = inFlight ?? this.enqueue(key, request, installationId, changedPaths);
         if (mode === "enqueue") throw new EvaluatorNotRun(NOT_RUN_WAITING);
         return pending.promise;
       },
@@ -195,9 +202,10 @@ export class Evaluations {
       this.fail(pending, `${prefix}: ${result.message.slice(0, 300)}`);
       return true;
     }
-    // A malformed answer isn't kept: stored, it would be the verdict for this question forever.
-    if (!VerdictSchema.safeParse(result.output).success) {
-      this.fail(pending, "evaluator returned malformed output");
+    // An invalid answer isn't kept: stored, it would be the verdict for this question forever.
+    const validated = validateVerdict(result.output, pending.changedPaths);
+    if (!validated.ok) {
+      this.fail(pending, validated.reason);
       return true;
     }
     this.store.saveVerdict(pending.key, {
@@ -211,7 +219,12 @@ export class Evaluations {
     return true;
   }
 
-  private enqueue(key: string, request: EvaluatorRequest, installationId: number | null): Pending {
+  private enqueue(
+    key: string,
+    request: EvaluatorRequest,
+    installationId: number | null,
+    changedPaths: Set<string>,
+  ): Pending {
     this.failures.delete(key);
     const { system, user } = buildEvaluatorPrompt(request);
     const id = `${this.now().getTime().toString(36)}-${(this.sequence++).toString(36)}`;
@@ -228,6 +241,7 @@ export class Evaluations {
       job: { id, model: request.model ?? null, system, user, schema: VERDICT_JSON_SCHEMA },
       key,
       evaluator: request.evaluator,
+      changedPaths,
       installationId,
       runnerId: null,
       claimedAt: null,

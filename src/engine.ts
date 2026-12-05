@@ -9,13 +9,8 @@ import {
   type GateRecord,
 } from "./decision.js";
 import { resolveQuestion } from "./evaluators/question.js";
-import {
-  EvaluatorNotRun,
-  MAX_EVIDENCE,
-  MAX_EVIDENCE_DETAIL,
-  VerdictSchema,
-  type EvaluatorRunner,
-} from "./evaluators/types.js";
+import { ERROR_MISSING_PLACEHOLDER_PREFIX, ERROR_NO_RUNNER } from "./evaluators/reasons.js";
+import { EvaluatorNotRun, validateVerdict, type EvaluatorRunner } from "./evaluators/types.js";
 import { globMatcher, touchedPaths } from "./gates/paths.js";
 import { defaultGateRegistry, type GateRegistry } from "./gates/registry.js";
 import type { GateResult } from "./gates/types.js";
@@ -233,12 +228,12 @@ async function runEvaluator(
     reason: "",
     evidence: [],
   };
-  if (!options.evaluators) return { ...base, reason: "no evaluator runner is configured" };
+  if (!options.evaluators) return { ...base, reason: ERROR_NO_RUNNER };
 
   const question = resolveQuestion(node.question, intent);
   if (!question.ok) {
     const names = question.missing.map((name) => `\`${name}\``).join(", ");
-    return { ...base, reason: `the question needs ${names}, which the PR did not declare` };
+    return { ...base, reason: `${ERROR_MISSING_PLACEHOLDER_PREFIX}${names}, which the PR did not declare` };
   }
 
   const request = {
@@ -281,24 +276,11 @@ async function runEvaluator(
     clearTimeout(timer);
   }
 
-  const parsed = VerdictSchema.safeParse(response?.output);
   const model = typeof response?.model === "string" ? response.model : base.model;
-  if (!parsed.success) return { ...base, model, reason: "evaluator returned malformed output" };
+  const validated = validateVerdict(response?.output, new Set(facts.files.flatMap(touchedPaths)));
+  if (!validated.ok) return { ...base, model, reason: validated.reason };
 
-  const { verdict, confidence } = parsed.data;
-  const evidence = parsed.data.evidence
-    .slice(0, MAX_EVIDENCE)
-    .map((item) => ({ ...item, detail: item.detail.slice(0, MAX_EVIDENCE_DETAIL) }));
-
-  // Evidence has to point at the change itself. A verdict that cites files the diff
-  // doesn't touch was not reached by reading the diff, so it isn't one to act on.
-  const changed = new Set(facts.files.flatMap(touchedPaths));
-  const stray = evidence.find((item) => !changed.has(item.file));
-  if (stray) return { ...base, model, reason: "evaluator cited a file the diff does not change" };
-  if (verdict === "fail" && evidence.length === 0) {
-    return { ...base, model, reason: "evaluator failed the PR without evidence" };
-  }
-
+  const { verdict, confidence, evidence } = validated.verdict;
   const result = { ...base, model, verdict, confidence, evidence };
   if (confidence < node.minConfidence) {
     return {

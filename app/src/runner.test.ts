@@ -31,7 +31,13 @@ describe("claudeBackend", () => {
         ],
         (i) => (input = i),
       ),
-      { PATH: "/bin", HOME: "/home/node", CLAUDE_CODE_OAUTH_TOKEN: "sub", GITHUB_APP_PRIVATE_KEY: "pem", OTHER: "x" },
+      {
+        PATH: "/bin",
+        HOME: "/home/node",
+        CLAUDE_CODE_OAUTH_TOKEN: " sub\n-part \r\n",
+        GITHUB_APP_PRIVATE_KEY: "pem",
+        OTHER: "x",
+      },
     );
     expect(result).toEqual({ ok: true, model: "claude-opus-5-5", output: PASS });
     expect(input?.prompt).toBe("USER");
@@ -43,7 +49,7 @@ describe("claudeBackend", () => {
       settingSources: [],
       persistSession: false,
       outputFormat: { type: "json_schema", schema: { type: "object" } },
-      env: { PATH: "/bin", HOME: "/home/node", CLAUDE_CODE_OAUTH_TOKEN: "sub" },
+      env: { PATH: "/bin", HOME: "/home/node", CLAUDE_CODE_OAUTH_TOKEN: "sub-part" },
     });
     const env = input?.options.env as Record<string, string>;
     expect(Object.keys(env).sort()).toEqual(["CLAUDE_AGENT_SDK_CLIENT_APP", "CLAUDE_CODE_OAUTH_TOKEN", "HOME", "PATH"]);
@@ -61,6 +67,10 @@ describe("claudeBackend", () => {
       ask(sdk([init(["StructuredOutput"]), { type: "result", subtype: "success", is_error: true, result }]));
     expect(await failed("You've hit your weekly limit")).toMatchObject({ ok: false, kind: "unavailable" });
     expect(await failed("Not logged in · Please run /login")).toMatchObject({ ok: false, kind: "unavailable" });
+    expect(await failed("Failed to authenticate. API Error: 401 OAuth access token is invalid.")).toMatchObject({
+      ok: false,
+      kind: "unavailable",
+    });
     expect(await failed("Something else broke")).toMatchObject({ ok: false, kind: "error" });
     expect(
       await ask(sdk([init(["StructuredOutput"]), { type: "result", subtype: "error_max_structured_output_retries" }])),

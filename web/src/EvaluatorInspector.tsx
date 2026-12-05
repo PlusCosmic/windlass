@@ -173,9 +173,16 @@ function Runs({
   onSelectPull: (number: number) => void;
   onRun: () => void;
 }) {
-  const { runs, counts, runnable } = useMemo(() => evaluatorRuns(node.id, pulls), [node.id, pulls]);
+  const { runs, counts, runnable, retryable } = useMemo(() => evaluatorRuns(node.id, pulls), [node.id, pulls]);
   // Asked, and the answers aren't all back: there is nothing more to run, but it isn't done either.
   const asking = running || (runnable === 0 && runs.some((run) => run.waiting));
+  const actionLabel = asking
+    ? text.runs.asking
+    : runnable === 0
+      ? text.runs.nothingToRun
+      : retryable === runnable
+        ? text.runs.retry(retryable)
+        : text.runs.run(runnable);
 
   return (
     <section className="wl-section">
@@ -219,7 +226,7 @@ function Runs({
       )}
       <div className="wl-run-actions">
         <Button variant="primary" disabled={!runner.online || !valid || running || runnable === 0} onClick={onRun}>
-          {asking ? text.runs.asking : runnable === 0 ? text.runs.nothingToRun : text.runs.run(runnable)}
+          {actionLabel}
         </Button>
         {runner.queued > 0 ? (
           <span className="wl-queued">
