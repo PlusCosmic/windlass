@@ -155,7 +155,7 @@ export async function decide(input: PullRequestInput, options: DecideOptions): P
       continue;
     }
     record.path.push(node.id);
-    const evaluation = await runEvaluator(node, facts, intent, options);
+    const evaluation = await runEvaluator(node, facts, intent, options, policy.instructions);
     record.evaluators.push(evaluation);
     contribute(
       evaluation.status === "pass" ? "merge" : policy.defaults.onEvaluatorError,
@@ -216,6 +216,7 @@ async function runEvaluator(
   facts: Facts,
   intent: Intent,
   options: DecideOptions,
+  instructions?: string,
 ): Promise<EvaluatorRecord> {
   const base: EvaluatorRecord = {
     node: node.id,
@@ -239,6 +240,7 @@ async function runEvaluator(
   const request = {
     evaluator: node.evaluator,
     question: question.question,
+    ...(instructions !== undefined && { instructions }),
     ...(node.model !== undefined && { model: node.model }),
     headSha: facts.headSha,
     diff: facts.diff,

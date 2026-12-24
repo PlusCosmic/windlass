@@ -5,7 +5,7 @@ Windlass is a policy engine that decides, for each agent-authored pull request, 
 ## Repo Shape
 
 - `src/` is the engine library (`@pluscosmic/windlass`). It has no GitHub or LLM dependencies, so it can later back a GitHub Action, App or CLI.
-  - `policy/` parses `.windlass/policy.yaml` into the normalized model in `policy/types.ts` (also the type surface for the future flowchart editor).
+  - `policy/` parses `.windlass/policy.yaml` into the normalized model in `policy/types.ts` (also the type surface for the future flowchart editor), resolves shared base + repo overlays (`policy/resolve.ts`, `vars`, `instructions`, provenance), and applies editor edits (`policy/edit.ts`).
   - `facts/` turns a `PullRequestInput` (base/head SHA, PR body, unified diff, CI checks) into `Facts`. `facts/diff.ts` is the unified diff parser.
   - `gates/` holds deterministic checks. Each gate is a `defineGate({...})` with a zod `args` schema and a `defaultOnFail`; register built-ins in `gates/registry.ts`.
   - `evaluators/` is the LLM evaluator contract and everything about a question that isn't a model call: `types.ts` (`EvaluatorRunner`, `VerdictSchema`), `question.ts` (the `{{flag}}`/`{{issue}}` placeholders), `presets.ts` (built-in questions) and `prompt.ts` (the prompt and the verdict's JSON Schema). The engine never calls a model; a runner does.

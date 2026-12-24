@@ -1,6 +1,6 @@
 import { isMap, isScalar, isSeq, parseDocument, type Document, type Scalar, type YAMLMap, type YAMLSeq } from "yaml";
 import type { EvaluatorRef, GateRef } from "../graph.js";
-import type { FailOutcome, Outcome } from "./types.js";
+import type { FailOutcome, Outcome, PolicyVars, PolicyVarValue } from "./types.js";
 
 /**
  * One change to a policy file, as the flowchart editor makes them. Applying an
@@ -28,7 +28,11 @@ export type PolicyEdit =
   | { type: "rename_category"; from: string; to: string }
   | { type: "remove_category"; name: string }
   | { type: "set_outcome"; category: string; outcome: Outcome }
-  | { type: "set_fallback"; outcome: FailOutcome };
+  | { type: "set_fallback"; outcome: FailOutcome }
+  /** Sets or removes a named variable (`vars.<name>`). `value: null` removes it. */
+  | { type: "set_var"; name: string; value: PolicyVarValue | null }
+  /** Sets or clears top-level `instructions`. `text: null` or empty clears it. */
+  | { type: "set_instructions"; text: string | null };
 
 const CATEGORY_NAME = /^[a-z][a-z0-9_]*$/;
 
@@ -132,8 +136,32 @@ export function applyEdit(source: string, edit: PolicyEdit): string {
     case "set_fallback":
       doc.setIn(["fallback"], edit.outcome);
       break;
+    case "set_var": {
+      requireName(edit.name, "a variable name");
+      if (edit.value === null) {
+        doc.deleteIn(["vars", edit.name]);
+        const varsMap = doc.getIn(["vars"]);
+        if (isMap(varsMap) && varsMap.items.length === 0) doc.deleteIn(["vars"]);
+      } else {
+        doc.setIn(["vars", edit.name], doc.createNode(edit.value));
+      }
+      break;
+    }
+    case "set_instructions": {
+      const trimmed = edit.text?.trim() ?? "";
+      if (!trimmed) {
+        doc.deleteIn(["instructions"]);
+      } else {
+        const node = doc.createNode(trimmed.includes("\n") ? `${trimmed}\n` : trimmed) as Scalar;
+        if (trimmed.includes("\n")) node.type = "BLOCK_LITERAL";
+        doc.setIn(["instructions"], node);
+      }
+      break;
+    }
   }
 
+  // An overlay whose last field was just removed serializes cleanly as empty text rather than `{}`.
+  if (doc.contents === null || (isMap(doc.contents) && doc.contents.items.length === 0)) return "";
   // Flow lists stay as they were written (`[a, b]`, not `[ a, b ]`).
   return doc.toString({ lineWidth: 120, flowCollectionPadding: false });
 }
@@ -266,4 +294,30 @@ export function readGate(source: string, ref: GateRef): { gate: string; args: un
   const name = Object.keys(entry).find((key) => key !== "on_fail");
   if (name === undefined) return null;
   return { gate: name, args: entry[name] ?? undefined, onFail: entry.on_fail };
+}
+
+/**
+ * Reads `vars` and `instructions` from a policy or overlay YAML without validating
+ * gates, so the browser editor can populate its Config sheet cleanly.
+ */
+export function readPolicyMeta(source: string): { vars: PolicyVars; instructions: string } {
+  if (!source.trim()) return { vars: {}, instructions: "" };
+  const doc = parseDocument(source);
+  if (doc.errors.length > 0 || !isMap(doc.contents)) return { vars: {}, instructions: "" };
+  const raw = doc.toJSON() as Record<string, unknown>;
+  const vars: PolicyVars = {};
+  if (raw.vars && typeof raw.vars === "object" && !Array.isArray(raw.vars)) {
+    for (const [k, v] of Object.entries(raw.vars as Record<string, unknown>)) {
+      if (
+        typeof v === "string" ||
+        typeof v === "number" ||
+        typeof v === "boolean" ||
+        (Array.isArray(v) && v.every((item) => typeof item === "string"))
+      ) {
+        vars[k] = v;
+      }
+    }
+  }
+  const instructions = typeof raw.instructions === "string" ? raw.instructions.trim() : "";
+  return { vars, instructions };
 }

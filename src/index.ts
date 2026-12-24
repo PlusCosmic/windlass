@@ -57,6 +57,13 @@ export {
 } from "./gates/types.js";
 export { parseIntent, type Intent, type IntentResult } from "./intent.js";
 export { parsePolicy, type LoadedPolicy, type PolicyError, type PolicyResult } from "./policy/parse.js";
+export {
+  DEFAULT_SHARED_POLICY,
+  isStandalonePolicy,
+  resolvePolicy,
+  type RawOverlayData,
+  type ResolvePolicySources,
+} from "./policy/resolve.js";
 export type * from "./policy/types.js";
 export { ENGINE_VERSION } from "./version.js";
 export {
@@ -74,4 +81,4 @@ export {
   type Trace,
   type TraceStatus,
 } from "./graph.js";
-export { applyEdit, readGate, type PolicyEdit } from "./policy/edit.js";
+export { applyEdit, readGate, readPolicyMeta, type PolicyEdit } from "./policy/edit.js";

@@ -9,8 +9,12 @@ export interface Repo {
   name: string;
   /** The App installation that can reach it; null in dev mode or once the App is uninstalled. */
   installationId: number | null;
-  /** The policy on the default branch, as last seen. */
+  /** Legacy `.windlass/policy.yaml` on the default branch, as last seen. */
   policySource: string | null;
+  /** DB-backed per-repo overlay YAML (or standalone override), edited directly in Windlass. */
+  overrideSource: string | null;
+  /** Optional `.windlass/instructions.md` on the default branch, as last seen. */
+  instructionsSource: string | null;
 }
 
 export type PullState = "open" | "closed" | "merged";
@@ -30,12 +34,19 @@ export interface StoredPull {
 }
 
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS repos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   owner TEXT NOT NULL,
   name TEXT NOT NULL,
   installation_id INTEGER,
   policy_source TEXT,
+  override_source TEXT,
+  instructions_source TEXT,
   UNIQUE (owner, name)
 );
 CREATE TABLE IF NOT EXISTS pulls (
@@ -83,12 +94,16 @@ CREATE TABLE IF NOT EXISTS verdicts (
 );
 `;
 
+const SHARED_POLICY_KEY = "shared_policy";
+
 interface RepoRow {
   id: number;
   owner: string;
   name: string;
   installation_id: number | null;
   policy_source: string | null;
+  override_source: string | null;
+  instructions_source: string | null;
 }
 
 interface PullRow {
@@ -143,6 +158,35 @@ export class Store {
     }
     this.db.exec("PRAGMA foreign_keys = ON");
     this.db.exec(SCHEMA);
+    this.migrate();
+  }
+
+  /** Safe additive migrations for existing databases. */
+  private migrate(): void {
+    const columns = new Set(
+      (this.db.prepare("PRAGMA table_info(repos)").all() as unknown as { name: string }[]).map((c) => c.name),
+    );
+    if (!columns.has("override_source")) this.db.exec("ALTER TABLE repos ADD COLUMN override_source TEXT");
+    if (!columns.has("instructions_source")) this.db.exec("ALTER TABLE repos ADD COLUMN instructions_source TEXT");
+  }
+
+  getSharedPolicy(): string | null {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(SHARED_POLICY_KEY) as
+      { value: string } | undefined;
+    return row ? row.value : null;
+  }
+
+  setSharedPolicy(source: string | null, at: string = new Date().toISOString()): void {
+    if (source === null) {
+      this.db.prepare("DELETE FROM settings WHERE key = ?").run(SHARED_POLICY_KEY);
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      )
+      .run(SHARED_POLICY_KEY, source, at);
   }
 
   close(): void {
@@ -187,6 +231,14 @@ export class Store {
 
   setPolicySource(repoId: number, source: string | null): void {
     this.db.prepare("UPDATE repos SET policy_source = ? WHERE id = ?").run(source, repoId);
+  }
+
+  setOverrideSource(repoId: number, source: string | null): void {
+    this.db.prepare("UPDATE repos SET override_source = ? WHERE id = ?").run(source, repoId);
+  }
+
+  setInstructionsSource(repoId: number, source: string | null): void {
+    this.db.prepare("UPDATE repos SET instructions_source = ? WHERE id = ?").run(source, repoId);
   }
 
   savePull(pull: StoredPull): void {
@@ -321,6 +373,8 @@ function toRepo(row: RepoRow): Repo {
     name: row.name,
     installationId: row.installation_id,
     policySource: row.policy_source,
+    overrideSource: row.override_source,
+    instructionsSource: row.instructions_source,
   };
 }
 

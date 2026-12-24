@@ -103,6 +103,8 @@ v1 is a GitHub Action plus a small engine library — no server, no database, no
 
 **Revised Nov 15, 2026 (evaluators):** an evaluator's question is text in the policy file rather than code in the engine, since what "behind the flag" means differs per repo; the engine ships presets (`fully_flag_gated`) a policy can name instead. The model is called by a separate runner that the App hands questions to, never by the App: the runner holds the model credential (a subscription or an API key) and no GitHub credential, and the App the reverse. That split is also how a shared deployment would work, with each installation running its own runner. The declared `flag` is now a plain key, because it is put into the question. Two rules were added: a verdict must cite files the diff changes, and replaying under a draft policy never asks a model.
 
+**Revised Dec 24, 2026 (shared policy & repo overlays):** the App now stores a shared policy in SQLite that every connected repository inherits by default, along with optional DB-backed per-repo overlays (`vars` overrides, `instructions`, extra gates/categories, or category overrides) saved directly from the editor — so repos need no checked-in `.windlass/policy.yaml` boilerplate and PRs can never tamper with DB-stored policies. Checked-in `.windlass/instructions.md` (read from the base branch) is optionally appended as trusted repo guidance for evaluators, and `.windlass/**` remains protected. Standalone `.windlass/policy.yaml` files remain supported for the Action and fixtures.
+
 Flow per PR event:
 
 1. Action triggers on `pull_request` (opened, synchronize) and on CI completion.

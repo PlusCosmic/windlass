@@ -176,6 +176,43 @@ describe("the deployed App", () => {
     expect((await app.request("/api/nope", { headers: signedIn })).status).toBe(404);
   });
 
+  it("saves and simulates the shared policy and per-repo DB overrides", async () => {
+    const put = (path: string, body: unknown) =>
+      app.request(path, { method: "PUT", body: JSON.stringify(body), headers: { ...signedIn, ...json } });
+    const post = (path: string, body: unknown) =>
+      app.request(path, { method: "POST", body: JSON.stringify(body), headers: { ...signedIn, ...json } });
+
+    const shared = `policy: v1
+vars:
+  doc_paths: ["**/*.md"]
+categories:
+  docs_only:
+    gates:
+      - paths_only: "{{vars.doc_paths}}"
+    outcome: merge
+`;
+    expect((await put("/api/shared-policy", { policy: shared })).status).toBe(200);
+    const sharedSim = (await (await post("/api/shared-policy/simulate", { policy: null })).json()) as {
+      source: string;
+      policy: { ok: boolean };
+    };
+    expect(sharedSim).toMatchObject({ source: shared, policy: { ok: true } });
+
+    // Save a thin DB override for acme/app (takes over from legacy repo policy).
+    const overlay = 'vars:\n  doc_paths: ["**/*.md", "docs/**"]\n';
+    expect((await put("/api/repos/acme/app/policy", { policy: overlay })).status).toBe(200);
+    const repoSim = (await (await post("/api/repos/acme/app/simulate", { policy: null })).json()) as {
+      source: string;
+      inheriting: boolean;
+      policy: { ok: boolean };
+    };
+    expect(repoSim).toMatchObject({ source: overlay, inheriting: true, policy: { ok: true } });
+
+    // Clear override to inherit shared policy unchanged.
+    expect((await put("/api/repos/acme/app/policy", { policy: null })).status).toBe(200);
+    expect(store.getRepo("acme", "app")?.overrideSource).toBeNull();
+  });
+
   it("takes webhooks only with a valid signature", async () => {
     const body = JSON.stringify({ action: "opened" });
     const signature = `sha256=${createHmac("sha256", "hook").update(body).digest("hex")}`;

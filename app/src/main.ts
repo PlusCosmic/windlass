@@ -1,4 +1,5 @@
 import { serve } from "@hono/node-server";
+import { DEFAULT_SHARED_POLICY } from "../../src/index.js";
 import { appAccess, tokenAccess } from "./access.js";
 import { claudeBackend } from "./claude-backend.js";
 import { loadConfig, loadRunnerConfig } from "./config.js";
@@ -54,6 +55,9 @@ async function main(): Promise<void> {
 
   const config = loadConfig();
   const store = new Store(config.dataDir);
+  if (config.mode === "app" && store.getSharedPolicy() === null) {
+    store.setSharedPolicy(DEFAULT_SHARED_POLICY);
+  }
 
   // The runner's token is in this process's environment only so it can be recognised; a runner
   // that is no longer configured stops being one.

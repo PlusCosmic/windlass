@@ -297,3 +297,90 @@ categories:
     await expect(service.evaluateStored(repo, "policy: v2")).rejects.toThrow("invalid");
   });
 });
+
+describe("shared policy and repo overrides", () => {
+  const SHARED = `policy: v1
+vars:
+  doc_paths: ["**/*.md"]
+defaults:
+  always: [no_new_skips, ci_green]
+categories:
+  docs_only:
+    gates:
+      - paths_only: "{{vars.doc_paths}}"
+    outcome: merge
+fallback: escalate
+`;
+
+  it("lets repos inherit the shared policy with zero checked-in policy, and override vars/instructions in DB", async () => {
+    service.saveSharedPolicy(SHARED);
+    github.policy = null;
+    github.instructions = "Docs live in guide/.";
+
+    // Without any checked-in policy, judging uses the shared policy.
+    const d1 = await service.judge(repo, 1);
+    expect(d1?.outcome).toBe("merge");
+    const d2 = await service.judge(repo, 2);
+    expect(d2?.outcome).toBe("escalate");
+    expect(store.getRepo("acme", "app")?.instructionsSource).toBe("Docs live in guide/.");
+
+    // Saving a DB var override immediately makes PR #2 (src/a.ts) merge too.
+    service.saveRepoPolicy(store.getRepo("acme", "app")!, 'vars:\n  doc_paths: ["**/*.md", "src/**"]\n');
+    const updatedRepo = store.getRepo("acme", "app")!;
+    const sim = await service.simulate(updatedRepo, null);
+    expect(sim.inheriting).toBe(true);
+    expect(sim.pulls.map((p) => [p.number, p.draft.outcome])).toEqual([
+      [2, "merge"],
+      [1, "merge"],
+    ]);
+    expect(sim.graph?.nodes.find((n) => n.id === "docs_only[0]:paths_only")?.provenance).toBe("override");
+
+    // Clearing the repo override reverts cleanly to shared inheritance.
+    service.saveRepoPolicy(updatedRepo, null);
+    const reset = await service.simulate(store.getRepo("acme", "app")!, null);
+    expect(reset.pulls.map((p) => [p.number, p.draft.outcome])).toEqual([
+      [2, "escalate"],
+      [1, "merge"],
+    ]);
+  });
+
+  it("simulates a shared policy draft across all connected repositories", async () => {
+    service.saveSharedPolicy(SHARED);
+    github.policy = null;
+    await service.importPulls(repo, 10);
+
+    const otherRepo = store.upsertRepo("acme", "other", 5);
+    store.savePull({
+      repoId: otherRepo.id,
+      number: 9,
+      title: "Other repo src PR",
+      author: "agent",
+      state: "open",
+      headSha: "9".repeat(40),
+      input: {
+        baseSha: "a".repeat(40),
+        headSha: "9".repeat(40),
+        body: pull(1).body,
+        diff: SRC_DIFF,
+        ci: { checks: github.checks },
+      },
+      decision: null,
+      updatedAt: new Date(0).toISOString(),
+    });
+
+    const draftShared = SHARED.replace('doc_paths: ["**/*.md"]', 'doc_paths: ["**/*.md", "src/**"]');
+    const result = await service.simulateShared(draftShared);
+    expect(result.policy.ok).toBe(true);
+    expect(result.pulls.map((p) => [p.repo, p.number, p.current.outcome, p.draft.outcome])).toEqual([
+      ["acme/app", 2, "escalate", "merge"],
+      ["acme/app", 1, "merge", "merge"],
+      ["acme/other", 9, "escalate", "merge"],
+    ]);
+  });
+
+  it("refuses to save an invalid shared policy or repo overlay", () => {
+    expect(() => service.saveSharedPolicy("policy: v2\ncategories: {}")).toThrow("invalid");
+    service.saveSharedPolicy(SHARED);
+    expect(() => service.saveRepoPolicy(repo, "categories:\n  missing_outcome:\n    gates: []\n")).toThrow("invalid");
+  });
+});

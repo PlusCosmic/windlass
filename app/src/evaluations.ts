@@ -101,12 +101,12 @@ export class Evaluations {
     this.leaseMs = options.leaseMs ?? 15 * 60_000;
   }
 
-  /** A verdict is reused only for the same question about the same diff from the same model. */
+  /** A verdict is reused only for the same question about the same diff from the same model (and instructions). */
   key(request: EvaluatorRequest): string {
     const diff = createHash("sha256").update(request.diff).digest("hex");
-    return createHash("sha256")
-      .update(JSON.stringify([PROMPT_VERSION, request.model ?? null, request.question, diff]))
-      .digest("hex");
+    const parts: unknown[] = [PROMPT_VERSION, request.model ?? null, request.question, diff];
+    if (request.instructions?.trim()) parts.push(request.instructions.trim());
+    return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
   }
 
   runner(mode: EvaluationMode, installationId: number | null): EvaluatorRunner {

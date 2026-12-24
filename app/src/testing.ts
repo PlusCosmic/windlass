@@ -40,6 +40,7 @@ export class FakeGitHub implements AppGitHubPort {
   pulls = new Map<number, PullRequestData>();
   diffs = new Map<number, string>();
   policy: string | null = POLICY;
+  instructions: string | null = null;
   checks: CheckRun[] = GREEN;
   comments = new Map<number, Comment>();
   labels = new Map<number, string[]>();
@@ -60,7 +61,8 @@ export class FakeGitHub implements AppGitHubPort {
   async findOpenPullRequests(sha: string) {
     return [...this.pulls.values()].filter((pr) => pr.state === "open" && pr.headSha === sha).map((pr) => pr.number);
   }
-  async getFile() {
+  async getFile(path: string) {
+    if (path.endsWith("instructions.md")) return this.instructions;
     return this.policy;
   }
   async getDiff(number: number) {

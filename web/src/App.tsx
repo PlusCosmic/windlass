@@ -14,6 +14,7 @@ import {
   Wordmark,
 } from "@pluscosmic/ui";
 import {
+  IconAdjustments,
   IconChevronDown,
   IconChevronLeft,
   IconChevronRight,
@@ -27,15 +28,16 @@ import { START_NODE } from "../../src/graph";
 import type { PolicyEdit } from "../../src/policy/edit";
 import { api, type RunnerStatus } from "./api";
 import { Canvas, type AddTarget } from "./Canvas";
+import { ConfigPane } from "./ConfigPane";
 import { copy } from "./copy/app";
 import { Inspector } from "./Inspector";
 import { PRELUDE_NODE } from "./layout";
 import { PullDetail, PullList, type PullFilter } from "./Pulls";
-import { countOutcomes, replay as replayPulls } from "./trace";
-import { useEditor } from "./useEditor";
+import { countOutcomes, pullKey, pullLabel, replay as replayPulls } from "./trace";
+import { SHARED_TARGET, useEditor } from "./useEditor";
 import { YamlPane } from "./YamlPane";
 
-type RightSheet = "node" | "pull" | "yaml" | null;
+type RightSheet = "node" | "pull" | "yaml" | "config" | null;
 
 const IMPORT_LIMIT = 40;
 const WIDE_BREAKPOINT = "(min-width: 1440px)";
@@ -43,9 +45,9 @@ const BUILTIN_IDS = new Set(["policy", "protected_paths", "intent"]);
 /** Until the first simulation says otherwise. */
 const NO_RUNNER: RunnerStatus = { online: false, models: [], queued: 0 };
 
-function pullFromUrl(): number | null {
+function pullFromUrl(): string | null {
   const value = Number(new URLSearchParams(window.location.search).get("pr"));
-  return Number.isInteger(value) && value > 0 ? value : null;
+  return Number.isInteger(value) && value > 0 ? `#${value}` : null;
 }
 
 function useWideViewport(): boolean {
@@ -70,16 +72,16 @@ export function App() {
   const toast = useToast();
   const isWide = useWideViewport();
 
-  const [selectedPull, setSelectedPull] = useState<number | null>(pullFromUrl);
+  const [selectedPull, setSelectedPull] = useState<string | null>(pullFromUrl);
   const [rightSheet, setRightSheet] = useState<RightSheet>(() => (pullFromUrl() !== null ? "pull" : null));
   const [prSheetOpen, setPrSheetOpen] = useState(false);
   const [prFilter, setPrFilter] = useState<PullFilter>("all");
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
   const [adding, setAdding] = useState<AddTarget | null>(null);
   const [preludeExpanded, setPreludeExpanded] = useState(false);
-  const [busy, setBusy] = useState<"import" | "propose" | "evaluate" | null>(null);
+  const [busy, setBusy] = useState<"import" | "save" | "evaluate" | null>(null);
 
-  const { simulation, repo, me } = editor;
+  const { simulation, repo, isShared, inheriting, me } = editor;
   const graph = simulation?.graph ?? null;
   const pulls = useMemo(() => simulation?.pulls ?? [], [simulation]);
   const replay = useMemo(() => (graph ? replayPulls(graph, pulls) : null), [graph, pulls]);
@@ -91,8 +93,8 @@ export function App() {
 
   const preludeSelected = selectedNode === PRELUDE_NODE;
   const node = graph?.nodes.find((candidate) => candidate.id === selectedNode) ?? null;
-  const pull = pulls.find((candidate) => candidate.number === selectedPull) ?? null;
-  const trace = (pull && replay?.traces.get(pull.number)) ?? null;
+  const pull = pulls.find((candidate) => pullKey(candidate) === selectedPull) ?? null;
+  const trace = (pull && replay?.traces.get(pullKey(pull))) ?? null;
 
   const apply = useCallback(
     (edit: PolicyEdit): boolean => {
@@ -124,9 +126,9 @@ export function App() {
   }, []);
 
   const selectPull = useCallback(
-    (number: number | null) => {
-      setSelectedPull(number);
-      if (number === null) {
+    (key: string | null) => {
+      setSelectedPull(key);
+      if (key === null) {
         setRightSheet((current) => (current === "pull" ? null : current));
         return;
       }
@@ -142,11 +144,11 @@ export function App() {
   const stepPull = useCallback(
     (delta: -1 | 1) => {
       if (pulls.length === 0) return;
-      const index = pulls.findIndex((candidate) => candidate.number === selectedPull);
+      const index = pulls.findIndex((candidate) => pullKey(candidate) === selectedPull);
       const next =
         pulls[index === -1 ? (delta > 0 ? 0 : pulls.length - 1) : (index + delta + pulls.length) % pulls.length];
       if (!next) return;
-      setSelectedPull(next.number);
+      setSelectedPull(pullKey(next));
     },
     [pulls, selectedPull],
   );
@@ -163,6 +165,15 @@ export function App() {
       setSelectedNode(null);
       setAdding(null);
       return "yaml";
+    });
+  }, []);
+
+  const toggleConfig = useCallback(() => {
+    setRightSheet((current) => {
+      if (current === "config") return null;
+      setSelectedNode(null);
+      setAdding(null);
+      return "config";
     });
   }, []);
 
@@ -237,10 +248,10 @@ export function App() {
   const isFixtures = repo === "windlass/fixtures";
   const valid = simulation?.policy.ok ?? false;
   // In dev mode a personal token can read GitHub; the server says so if it can't.
-  const canImport = !isFixtures && (me.mode === "dev" || (summary?.connected ?? false));
+  const canImport = !isShared && !isFixtures && (me.mode === "dev" || (summary?.connected ?? false));
 
   const importPulls = async () => {
-    if (!repo) return;
+    if (!repo || isShared) return;
     setBusy("import");
     try {
       const { imported } = await api.importPulls(repo, IMPORT_LIMIT);
@@ -253,19 +264,25 @@ export function App() {
     }
   };
 
-  const propose = async () => {
+  const savePolicy = async () => {
     if (!repo) return;
-    setBusy("propose");
+    setBusy("save");
     try {
-      const { url } = await api.propose(repo, editor.source);
-      toast.show({
-        message: copy.toolbar.proposed,
-        extra: (
-          <a className="wl-link" href={url} target="_blank" rel="noreferrer">
-            {copy.toolbar.view}
-          </a>
-        ),
-      });
+      await editor.save();
+      toast.show({ message: copy.toolbar.savedToast });
+    } catch (error) {
+      toast.show({ message: (error instanceof Error && error.message) || copy.errors.generic, tone: "error" });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const resetOverrides = async () => {
+    if (!repo || isShared) return;
+    setBusy("save");
+    try {
+      await editor.resetOverrides();
+      toast.show({ message: copy.toolbar.resetOverridesDone });
     } catch (error) {
       toast.show({ message: (error instanceof Error && error.message) || copy.errors.generic, tone: "error" });
     } finally {
@@ -291,6 +308,7 @@ export function App() {
 
   const showRightSheet =
     rightSheet === "yaml" ||
+    rightSheet === "config" ||
     (rightSheet === "pull" && pull !== null) ||
     (rightSheet === "node" &&
       graph !== null &&
@@ -298,19 +316,43 @@ export function App() {
       (adding !== null || preludeSelected || node !== null));
 
   const rightSheetTitle =
-    rightSheet === "yaml" ? copy.panel.tabs.yaml : rightSheet === "pull" ? copy.panel.tabs.pull : copy.panel.tabs.node;
+    rightSheet === "yaml"
+      ? copy.panel.tabs.yaml
+      : rightSheet === "config"
+        ? isShared
+          ? copy.panel.tabs.config
+          : copy.panel.tabs.repoConfig
+        : rightSheet === "pull"
+          ? copy.panel.tabs.pull
+          : copy.panel.tabs.node;
+
+  const scopeOptions = [
+    { value: SHARED_TARGET, label: copy.repo.shared },
+    ...editor.repos.map((r) => ({ value: `${r.owner}/${r.name}`, label: `${r.owner}/${r.name}` })),
+  ];
+
+  const statusBadge = !valid
+    ? { tone: "danger" as const, label: copy.toolbar.invalid }
+    : editor.dirty
+      ? { tone: "accent" as const, label: copy.toolbar.draft }
+      : inheriting
+        ? {
+            tone: editor.hasSavedOverride ? ("accent" as const) : ("neutral" as const),
+            label: editor.hasSavedOverride ? copy.toolbar.overridden : copy.toolbar.inheriting,
+          }
+        : { tone: "neutral" as const, label: copy.toolbar.saved };
 
   return (
     <AppShell
       className="wl-app"
       brand={<Wordmark>{copy.brand}</Wordmark>}
       nav={
-        editor.repos.length > 0 && repo ? (
+        repo ? (
           <Select
             aria-label={copy.repo.label}
             className="wl-repo-select"
             value={repo}
-            options={editor.repos.map((r) => ({ value: `${r.owner}/${r.name}`, label: `${r.owner}/${r.name}` }))}
+            options={scopeOptions}
             onValueChange={(next) => {
               setSelectedPull(null);
               editor.selectRepo(next);
@@ -321,11 +363,7 @@ export function App() {
       actions={
         <>
           {editor.simulating ? <Spinner /> : null}
-          {simulation ? (
-            <Badge tone={!valid ? "danger" : editor.dirty ? "accent" : "neutral"}>
-              {!valid ? copy.toolbar.invalid : editor.dirty ? copy.toolbar.draft : copy.toolbar.saved}
-            </Badge>
-          ) : null}
+          {simulation ? <Badge tone={statusBadge.tone}>{statusBadge.label}</Badge> : null}
           {editor.canUndo ? (
             <Button variant="ghost" onClick={editor.undo}>
               {copy.toolbar.undo}
@@ -334,6 +372,17 @@ export function App() {
           {editor.dirty ? (
             <Button variant="ghost" onClick={editor.discard}>
               {copy.toolbar.reset}
+            </Button>
+          ) : null}
+          {simulation ? (
+            <Button
+              variant="ghost"
+              className={cx("wl-yaml-toggle", rightSheet === "config" && "wl-yaml-toggle-active")}
+              aria-pressed={rightSheet === "config"}
+              onClick={toggleConfig}
+            >
+              <IconAdjustments size={15} aria-hidden="true" />
+              {copy.toolbar.config}
             </Button>
           ) : null}
           {simulation ? (
@@ -350,11 +399,10 @@ export function App() {
           <Button onClick={() => void copyYaml()}>{copy.toolbar.copy}</Button>
           <Button
             variant="primary"
-            disabled={me.mode === "dev" || !editor.dirty || !valid || busy === "propose"}
-            title={me.mode === "dev" ? copy.toolbar.proposeDevHint : undefined}
-            onClick={() => void propose()}
+            disabled={!editor.dirty || !valid || busy === "save"}
+            onClick={() => void savePolicy()}
           >
-            {busy === "propose" ? copy.toolbar.proposing : copy.toolbar.propose}
+            {busy === "save" ? copy.toolbar.saving : copy.toolbar.save}
           </Button>
           <ProfileMenu name={me.login} header={me.mode === "dev" ? copy.menu.dev : copy.menu.signedInAs(me.login)}>
             <ThemeMenuItem />
@@ -384,6 +432,7 @@ export function App() {
                 trace={trace}
                 selected={adding ? null : selectedNode}
                 preludeExpanded={preludeExpanded}
+                allowAdd={!inheriting}
                 onTogglePrelude={togglePrelude}
                 onSelect={selectNode}
                 onAdd={startAdding}
@@ -477,7 +526,7 @@ export function App() {
                       setRightSheet("pull");
                     }}
                   >
-                    <span className="wl-code">#{pull.number}</span>
+                    <span className="wl-code">{pullLabel(pull)}</span>
                     <span className={`wl-outcome wl-tone-${pull.draft.outcome}`}>
                       <span className="wl-dot" />
                       {copy.hud.outcomeShort[pull.draft.outcome]}
@@ -557,12 +606,28 @@ export function App() {
               <div className="wl-sheet-body">
                 {rightSheet === "yaml" ? (
                   <YamlPane source={editor.source} errors={simulation?.policy.errors ?? []} onChange={editor.write} />
+                ) : rightSheet === "config" ? (
+                  <ConfigPane
+                    isShared={isShared}
+                    inheriting={inheriting}
+                    source={editor.source}
+                    sharedSource={simulation?.sharedSource ?? null}
+                    repoInstructionsFile={simulation?.repoInstructionsFile ?? null}
+                    hasSavedOverride={editor.hasSavedOverride}
+                    busy={busy === "save"}
+                    apply={apply}
+                    onOpenShared={() => {
+                      setSelectedPull(null);
+                      editor.selectRepo(SHARED_TARGET);
+                    }}
+                    onResetOverrides={() => void resetOverrides()}
+                  />
                 ) : rightSheet === "pull" ? (
                   <PullDetail
                     pull={pull}
                     trace={trace}
                     graph={graph}
-                    githubRepo={isFixtures ? null : repo}
+                    githubRepo={isShared || isFixtures ? null : repo}
                     onSelectNode={selectNode}
                   />
                 ) : graph && replay ? (
@@ -579,6 +644,7 @@ export function App() {
                     replay={replay}
                     pulls={pulls}
                     selectedPull={selectedPull}
+                    inheriting={inheriting}
                     valid={valid}
                     running={busy === "evaluate"}
                     apply={apply}
@@ -586,6 +652,20 @@ export function App() {
                     onSelectPull={selectPull}
                     onTogglePrelude={togglePrelude}
                     onCancelAdd={closeRightSheet}
+                    onOpenShared={() => {
+                      setSelectedPull(null);
+                      editor.selectRepo(SHARED_TARGET);
+                    }}
+                    onOpenConfig={() => {
+                      setSelectedNode(null);
+                      setAdding(null);
+                      setRightSheet("config");
+                    }}
+                    onOpenYaml={() => {
+                      setSelectedNode(null);
+                      setAdding(null);
+                      setRightSheet("yaml");
+                    }}
                     onRunEvaluators={() => void runEvaluators()}
                   />
                 ) : null}

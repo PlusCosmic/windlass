@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
 import {
   decide,
+  defaultGateRegistry,
+  resolvePolicy,
   type DecisionRecord,
   type EvaluatorRunner,
+  type GateRegistry,
   type PolicyResult,
   type PullRequestInput,
 } from "../src/index.js";
@@ -10,6 +13,7 @@ import { commentSha, renderComment, renderWaiting } from "./comment.js";
 import type { GitHubPort, PullRequestData } from "./port.js";
 
 export const LABEL_PREFIX = "windlass/";
+export const DEFAULT_INSTRUCTIONS_PATH = ".windlass/instructions.md";
 
 /** Labels per outcome. In shadow mode a merge is only labelled, never performed. */
 export const OUTCOME_LABELS = {
@@ -21,6 +25,14 @@ export const OUTCOME_LABELS = {
 export interface RunConfig {
   /** Path of the policy file on the base branch. */
   policyPath: string;
+  /** Optional path of checked-in repo instructions on the base branch (e.g. `.windlass/instructions.md`). */
+  instructionsPath?: string;
+  /** Shared base policy (e.g. from the Windlass App DB). */
+  sharedPolicy?: string | null;
+  /** DB-backed per-repo overlay (takes precedence over the repo's `.windlass/policy.yaml`). */
+  repoOverride?: string | null;
+  /** Gates available to the policy; defaults to the built-in gates. */
+  gates?: GateRegistry;
   /** Answers the policy's evaluators. Without one they have no runner, and their lanes escalate. */
   evaluators?: EvaluatorRunner;
   evaluatorTimeoutMs?: number;
@@ -31,6 +43,8 @@ export interface Snapshot {
   pr: PullRequestData;
   /** The policy file on the PR's base branch, or null when there isn't one. */
   policySource: string | null;
+  /** Optional `.windlass/instructions.md` read from the PR's base branch. */
+  repoInstructions?: string | null;
   input: PullRequestInput;
 }
 
@@ -42,20 +56,47 @@ export type PullRequestResult =
 /** Reads everything the engine needs about a PR, open or not. Writes nothing. */
 export async function snapshotPullRequest(github: GitHubPort, number: number, config: RunConfig): Promise<Snapshot> {
   const pr = await github.getPullRequest(number);
-  // Always the base branch: a PR must never be judged by a policy it can edit.
-  const policySource = await github.getFile(config.policyPath, pr.baseRef);
-  const [diff, checks] = await Promise.all([github.getDiff(number), github.getChecks(pr.headSha)]);
+  // Always the base branch: a PR must never be judged by a policy or instructions it can edit.
+  const [policySource, repoInstructions, diff, checks] = await Promise.all([
+    github.getFile(config.policyPath, pr.baseRef),
+    config.instructionsPath ? github.getFile(config.instructionsPath, pr.baseRef) : Promise.resolve(null),
+    github.getDiff(number),
+    github.getChecks(pr.headSha),
+  ]);
   return {
     pr,
     policySource,
+    ...(config.instructionsPath && { repoInstructions }),
     input: { baseSha: pr.baseSha, headSha: pr.headSha, body: pr.body, diff, ci: { checks } },
   };
 }
 
 /** Decides a snapshot under its own policy, or under `policy` when one is given. */
 export function decideSnapshot(snapshot: Snapshot, config: RunConfig, policy?: string): Promise<DecisionRecord> {
+  const gates = config.gates ?? defaultGateRegistry();
+  let resolved: string | PolicyResult;
+  if (policy !== undefined) {
+    resolved = policy;
+  } else if (config.sharedPolicy !== undefined || config.repoOverride !== undefined) {
+    const base = config.sharedPolicy ?? null;
+    const override = config.repoOverride ?? snapshot.policySource;
+    resolved =
+      base === null && override === null
+        ? missingPolicy(config.policyPath, snapshot.pr.baseRef)
+        : resolvePolicy({ base, override, extraInstructions: snapshot.repoInstructions ?? null }, gates);
+  } else if (snapshot.policySource !== null) {
+    resolved = snapshot.repoInstructions
+      ? resolvePolicy(
+          { base: null, override: snapshot.policySource, extraInstructions: snapshot.repoInstructions },
+          gates,
+        )
+      : snapshot.policySource;
+  } else {
+    resolved = missingPolicy(config.policyPath, snapshot.pr.baseRef);
+  }
   return decide(snapshot.input, {
-    policy: policy ?? snapshot.policySource ?? missingPolicy(config.policyPath, snapshot.pr.baseRef),
+    policy: resolved,
+    gates,
     ...(config.evaluators && { evaluators: config.evaluators }),
     ...(config.evaluatorTimeoutMs !== undefined && { evaluatorTimeoutMs: config.evaluatorTimeoutMs }),
   });

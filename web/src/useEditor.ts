@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { applyEdit, type PolicyEdit } from "../../src/policy/edit";
 import { api, ApiError, type Me, type RepoSummary, type SimulationResponse } from "./api";
 
+export const SHARED_TARGET = "__shared__";
+
 export type Phase = "loading" | "signed-out" | "failed" | "ready";
 
 export interface Editor {
@@ -9,12 +11,18 @@ export interface Editor {
   failure: string;
   me: Me | null;
   repos: RepoSummary[];
+  /** Selected scope: `SHARED_TARGET` for the shared policy, or `owner/name` for a repository. */
   repo: string | null;
+  isShared: boolean;
+  /** True when the selected repository inherits from the shared policy (overlay mode). */
+  inheriting: boolean;
   selectRepo: (repo: string) => void;
-  /** The policy the canvas shows: the draft, or the default branch's when there is none. */
+  /** The editable YAML source: the draft, or the saved source when there is none. */
   source: string;
-  /** True when the draft differs from the default branch. */
+  /** True when the draft differs from the saved policy. */
   dirty: boolean;
+  /** True when the selected repo has a non-empty saved override. */
+  hasSavedOverride: boolean;
   simulation: SimulationResponse | null;
   simulating: boolean;
   canUndo: boolean;
@@ -24,6 +32,10 @@ export interface Editor {
   write: (source: string) => void;
   undo: () => void;
   discard: () => void;
+  /** Saves the current draft directly to the database. */
+  save: () => Promise<void>;
+  /** Clears a repository's DB overrides so it inherits the shared policy unchanged. */
+  resetOverrides: () => Promise<void>;
   /** Runs the simulation again, after the stored pull requests changed. */
   refresh: () => Promise<void>;
   /**
@@ -39,7 +51,7 @@ const UNDO_LIMIT = 100;
 const POLL_MS = 3000;
 
 interface Draft {
-  /** Null while the editor shows the default branch's policy unchanged. */
+  /** Null while the editor shows the saved policy unchanged. */
   draft: string | null;
   history: (string | null)[];
 }
@@ -50,15 +62,18 @@ function repoFromUrl(): string | null {
   return new URLSearchParams(window.location.search).get("repo");
 }
 
-/** Prefers the repo in the URL, then a real one with pull requests, over the bundled fixtures. */
-function pickRepo(repos: RepoSummary[]): string | null {
+/** Prefers the repo in the URL, then a real one with pull requests, else the shared policy. */
+function pickTarget(repos: RepoSummary[], hasShared: boolean): string | null {
+  const asked = repoFromUrl();
+  if (asked === SHARED_TARGET || asked === "shared") return SHARED_TARGET;
   const names = repos.map((repo) => `${repo.owner}/${repo.name}`);
-  const asked = repoFromUrl()?.toLowerCase();
-  const wanted = names.find((name) => name.toLowerCase() === asked);
+  const wanted = names.find((name) => name.toLowerCase() === asked?.toLowerCase());
   if (wanted) return wanted;
+  if (hasShared && repos.length === 0) return SHARED_TARGET;
   const ranked = [...repos].sort((a, b) => Number(b.connected) - Number(a.connected) || b.pulls - a.pulls);
   const best = ranked.find((repo) => repo.owner !== "windlass" || repo.name !== "fixtures") ?? ranked[0];
-  return best ? `${best.owner}/${best.name}` : null;
+  if (best) return `${best.owner}/${best.name}`;
+  return hasShared ? SHARED_TARGET : null;
 }
 
 export function useEditor(): Editor {
@@ -73,6 +88,8 @@ export function useEditor(): Editor {
   const [simulating, setSimulating] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [revision, setRevision] = useState(0);
+
+  const isShared = repo === SHARED_TARGET;
 
   const fail = useCallback((error: unknown) => {
     if (error instanceof ApiError && error.status === 401) setPhase("signed-out");
@@ -90,7 +107,7 @@ export function useEditor(): Editor {
         if (cancelled) return;
         setMe(who);
         setRepos(list);
-        setRepo(pickRepo(list));
+        setRepo(pickTarget(list, who.hasSharedPolicy));
         setPhase("ready");
       })
       .catch((error: unknown) => !cancelled && fail(error));
@@ -111,8 +128,11 @@ export function useEditor(): Editor {
     const timer = window.setTimeout(
       () => {
         setSimulating(true);
-        api
-          .simulate(repo, effectiveDraft, controller.signal)
+        const call =
+          repo === SHARED_TARGET
+            ? api.simulateShared(effectiveDraft, controller.signal)
+            : api.simulate(repo, effectiveDraft, controller.signal);
+        call
           .then((result) => {
             setSimulation(result);
             setSimulating(false);
@@ -142,6 +162,8 @@ export function useEditor(): Editor {
   }, [waiting, simulating, simulation]);
 
   const source = draft ?? saved ?? "";
+  const inheriting = !isShared && (simulation?.inheriting ?? false);
+  const hasSavedOverride = !isShared && Boolean(saved && saved.trim());
 
   const change = useCallback((next: string | null) => {
     setDocument((current) =>
@@ -177,7 +199,7 @@ export function useEditor(): Editor {
     setSimulation(null);
     first.current = true;
     const url = new URL(window.location.href);
-    url.searchParams.set("repo", next);
+    url.searchParams.set("repo", next === SHARED_TARGET ? "shared" : next);
     url.searchParams.delete("pr");
     window.history.replaceState(null, "", url);
   }, []);
@@ -187,9 +209,28 @@ export function useEditor(): Editor {
     setRevision((n) => n + 1);
   }, []);
 
+  const save = useCallback(async () => {
+    if (repo === null) return;
+    if (repo === SHARED_TARGET) {
+      await api.saveShared(source);
+    } else {
+      await api.saveRepoPolicy(repo, source.trim() ? source : null);
+    }
+    setDocument(NO_DRAFT);
+    setRevision((n) => n + 1);
+  }, [repo, source]);
+
+  const resetOverrides = useCallback(async () => {
+    if (repo === null || repo === SHARED_TARGET) return;
+    await api.saveRepoPolicy(repo, null);
+    setDocument(NO_DRAFT);
+    setRevision((n) => n + 1);
+  }, [repo]);
+
   const evaluate = useCallback(async () => {
     if (repo === null) return 0;
-    const { queued } = await api.evaluate(repo, effectiveDraft);
+    const { queued } =
+      repo === SHARED_TARGET ? await api.evaluateShared(effectiveDraft) : await api.evaluate(repo, effectiveDraft);
     setRevision((n) => n + 1);
     return queued;
   }, [repo, effectiveDraft]);
@@ -201,9 +242,12 @@ export function useEditor(): Editor {
       me,
       repos,
       repo,
+      isShared,
+      inheriting,
       selectRepo,
       source,
       dirty: effectiveDraft !== null,
+      hasSavedOverride,
       simulation,
       simulating,
       canUndo: history.length > 0,
@@ -211,6 +255,8 @@ export function useEditor(): Editor {
       write: change,
       undo,
       discard: () => change(null),
+      save,
+      resetOverrides,
       refresh,
       evaluate,
       retry: () => setAttempt((n) => n + 1),
@@ -221,15 +267,20 @@ export function useEditor(): Editor {
       me,
       repos,
       repo,
+      isShared,
+      inheriting,
       selectRepo,
       source,
       effectiveDraft,
+      hasSavedOverride,
       simulation,
       simulating,
       history.length,
       apply,
       change,
       undo,
+      save,
+      resetOverrides,
       refresh,
       evaluate,
     ],
