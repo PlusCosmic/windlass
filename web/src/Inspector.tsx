@@ -28,7 +28,9 @@ interface InspectorProps {
   runner: RunnerStatus;
   replay: Replay;
   pulls: SimulatedPull[];
-  selectedPull: number | null;
+  selectedPull: string | null;
+  /** True when the selected repository inherits from the shared policy (overlay mode). */
+  inheriting: boolean;
   /** Whether the draft is a valid policy. */
   valid: boolean;
   /** A request to run the evaluators is on its way. */
@@ -36,9 +38,12 @@ interface InspectorProps {
   /** Makes the change, reporting a failure itself. True when it was made. */
   apply: (edit: PolicyEdit) => boolean;
   onSelectNode: (id: string | null) => void;
-  onSelectPull: (number: number) => void;
+  onSelectPull: (key: string) => void;
   onTogglePrelude: () => void;
   onCancelAdd: () => void;
+  onOpenShared: () => void;
+  onOpenConfig: () => void;
+  onOpenYaml: () => void;
   /** Asks the runner about every stored pull request with no answer under the draft. */
   onRunEvaluators: () => void;
 }
@@ -56,7 +61,7 @@ function gateCount(graph: FlowGraph, category: string | null): number {
 }
 
 /** The pull requests a node took off the merge path, as links that select them. */
-function OffPath({ numbers, onSelectPull }: { numbers: number[]; onSelectPull: (number: number) => void }) {
+function OffPath({ numbers, onSelectPull }: { numbers: string[]; onSelectPull: (key: string) => void }) {
   return (
     <section className="wl-section">
       <h3 className="ui-eyebrow">{copy.inspector.offPath}</h3>
@@ -64,14 +69,56 @@ function OffPath({ numbers, onSelectPull }: { numbers: number[]; onSelectPull: (
         <p className="wl-muted">{copy.inspector.offPathNone}</p>
       ) : (
         <div className="wl-pull-links">
-          {numbers.map((number) => (
-            <button key={number} type="button" className="wl-link" onClick={() => onSelectPull(number)}>
-              #{number}
+          {numbers.map((key) => (
+            <button key={key} type="button" className="wl-link" onClick={() => onSelectPull(key)}>
+              {key}
             </button>
           ))}
         </div>
       )}
     </section>
+  );
+}
+
+/** Read-only view when inspecting a node in a repo that inherits from the shared policy. */
+function InheritedNodeInspector({ node, props }: { node: FlowNode; props: InspectorProps }) {
+  const { replay, onSelectPull, onOpenShared, onOpenConfig, onOpenYaml } = props;
+  const title =
+    node.kind === "gate"
+      ? node.gate
+      : node.kind === "evaluator"
+        ? node.evaluator
+        : node.kind === "outcome"
+          ? node.fallback
+            ? copy.inspector.fallbackEnd.title
+            : (node.lane ?? copy.outcome[node.outcome])
+          : copy.canvas.router.title;
+
+  return (
+    <div className="wl-inspector">
+      <header>
+        {node.provenance ? <p className="ui-eyebrow">{copy.canvas.provenance[node.provenance]}</p> : null}
+        <h2 className="wl-heading wl-code">{title}</h2>
+        {node.kind === "gate" && node.description ? <p className="wl-muted">{node.description}</p> : null}
+      </header>
+      <Problems errors={node.errors} />
+      <Notice tone="info" compact>
+        {copy.inherited.notice}
+      </Notice>
+      <p className="wl-muted">{copy.inherited.body}</p>
+      <div className="wl-config-actions">
+        <Button size="sm" variant="primary" onClick={onOpenConfig}>
+          {copy.inherited.openConfig}
+        </Button>
+        <Button size="sm" onClick={onOpenShared}>
+          {copy.inherited.openShared}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onOpenYaml}>
+          {copy.inherited.openYaml}
+        </Button>
+      </div>
+      <OffPath numbers={replay.nodes[node.id]?.off ?? []} onSelectPull={onSelectPull} />
+    </div>
   );
 }
 
@@ -85,7 +132,7 @@ function PreludeInspector({
   replay: Replay;
   preludeExpanded: boolean;
   onTogglePrelude: () => void;
-  onSelectPull: (number: number) => void;
+  onSelectPull: (key: string) => void;
 }) {
   return (
     <div className="wl-inspector">
@@ -108,9 +155,9 @@ function PreludeInspector({
               <p className="wl-muted">{copy.inspector.builtin[check]}</p>
               {off.length > 0 ? (
                 <div className="wl-pull-links">
-                  {off.map((number) => (
-                    <button key={number} type="button" className="wl-link" onClick={() => onSelectPull(number)}>
-                      #{number}
+                  {off.map((key) => (
+                    <button key={key} type="button" className="wl-link" onClick={() => onSelectPull(key)}>
+                      {key}
                     </button>
                   ))}
                 </div>
@@ -465,6 +512,10 @@ export function Inspector(props: InspectorProps) {
 
   if (!node || node.kind === "start") {
     return null;
+  }
+
+  if (props.inheriting && node.kind !== "builtin") {
+    return <InheritedNodeInspector key={node.id} node={node} props={props} />;
   }
 
   switch (node.kind) {

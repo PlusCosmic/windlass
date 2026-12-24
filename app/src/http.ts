@@ -30,6 +30,8 @@ const STATE_COOKIE = "windlass_oauth_state";
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 const SimulateBody = z.object({ policy: z.string().max(200_000).nullable() });
+const SaveSharedBody = z.object({ policy: z.string().min(1).max(200_000) });
+const SaveRepoBody = z.object({ policy: z.string().max(200_000).nullable() });
 const ProposeBody = z.object({ policy: z.string().min(1).max(200_000) });
 const ImportBody = z.object({ limit: z.number().int().min(1).max(100).default(30) });
 
@@ -213,10 +215,30 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
       login: c.get("login"),
       mode: config.mode,
       policyPath: config.policyPath,
+      hasSharedPolicy: store.getSharedPolicy() !== null,
       gates: service.catalog(),
       evaluators: service.evaluatorCatalog(),
     }),
   );
+
+  app.post("/api/shared-policy/simulate", async (c) => {
+    const { policy } = SimulateBody.parse(await c.req.json());
+    return c.json(await service.simulateShared(policy));
+  });
+
+  app.put("/api/shared-policy", async (c) => {
+    const { policy } = SaveSharedBody.parse(await c.req.json());
+    const { hash } = service.saveSharedPolicy(policy);
+    log(`${c.get("login")} saved the shared policy (${hash.slice(0, 10)})`);
+    return c.json({ ok: true, hash });
+  });
+
+  app.post("/api/shared-policy/evaluate", async (c) => {
+    const { policy } = SimulateBody.parse(await c.req.json());
+    const { queued } = await service.evaluateShared(policy);
+    log(`${c.get("login")} queued ${queued} evaluation(s) under the shared policy`);
+    return c.json({ queued });
+  });
 
   app.get("/api/repos", (c) =>
     c.json(
@@ -238,7 +260,15 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   app.post("/api/repos/:owner/:name/simulate", async (c) => {
     const repo = repoOf(c);
     const { policy } = SimulateBody.parse(await c.req.json());
-    return c.json({ source: repo.policySource, ...(await service.simulate(repo, policy)) });
+    return c.json({ source: service.repoEditSource(repo), ...(await service.simulate(repo, policy)) });
+  });
+
+  app.put("/api/repos/:owner/:name/policy", async (c) => {
+    const repo = repoOf(c);
+    const { policy } = SaveRepoBody.parse(await c.req.json());
+    const { hash } = service.saveRepoPolicy(repo, policy);
+    log(`${c.get("login")} saved policy override for ${repo.owner}/${repo.name} (${hash.slice(0, 10)})`);
+    return c.json({ ok: true, hash });
   });
 
   app.post("/api/repos/:owner/:name/evaluate", async (c) => {

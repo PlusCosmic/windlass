@@ -1304,6 +1304,75 @@ html {
   transition: left 150ms ease;
 }
 
+/* Provenance pill on nodes resolved from shared policy + repo overlay */
+.wl-provenance {
+  border-radius: 999px;
+  padding: 0 6px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 14px;
+  text-transform: uppercase;
+}
+
+.wl-provenance-shared {
+  background: color-mix(in oklab, var(--info) 14%, transparent);
+  color: color-mix(in oklab, var(--info) 85%, var(--fg));
+}
+
+.wl-provenance-override,
+.wl-provenance-repo {
+  background: color-mix(in oklab, var(--accent) 16%, transparent);
+  color: color-mix(in oklab, var(--accent) 85%, var(--fg));
+}
+
+/* Config / Repo overrides sheet */
+.wl-config-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wl-var-list {
+  display: grid;
+  gap: 10px;
+}
+
+.wl-var-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+}
+
+.wl-var-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wl-var-name {
+  font-weight: 700;
+}
+
+.wl-var-default {
+  font-size: 11.5px;
+}
+
+.wl-instructions-file {
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
 @media (max-width: 900px) {
   .wl-hud-counts {
     display: none;

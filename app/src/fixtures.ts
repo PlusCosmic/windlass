@@ -20,8 +20,13 @@ export async function seedFixtures(
   const policyPath = join(dir, "policy.yaml");
   if (!existsSync(policyPath)) return 0;
 
+  const sharedSource = readFileSync(policyPath, "utf8");
+  if (store.getSharedPolicy() === null) {
+    store.setSharedPolicy(sharedSource, now.toISOString());
+  }
   const repo = store.upsertRepo("windlass", "fixtures");
-  store.setPolicySource(repo.id, readFileSync(policyPath, "utf8"));
+  // Leave the fixture repo inheriting from the shared policy so dev mode exercises both views.
+  store.setPolicySource(repo.id, null);
   const fixtures = listFixtures(dir).map(loadFixture);
   fixtures.forEach((fixture, index) => {
     store.savePull({

@@ -2,7 +2,7 @@ import type { DecisionOutcome, DecisionRecord, EvaluatorStatus } from "./decisio
 import type { GateRegistry } from "./gates/registry.js";
 import type { GateStatus } from "./gates/types.js";
 import type { PolicyError } from "./policy/parse.js";
-import type { FailOutcome, Outcome, Policy } from "./policy/types.js";
+import type { FailOutcome, NodeProvenance, Outcome, Policy } from "./policy/types.js";
 
 /**
  * The policy as a flowchart: what the editor draws and a decision is traced over.
@@ -42,6 +42,8 @@ interface NodeBase {
   lane: string | null;
   /** Problems the policy file has at this node. */
   errors: string[];
+  /** Where this node came from when resolved from a shared policy + repo overlay. */
+  provenance?: NodeProvenance;
 }
 
 export type FlowNode =
@@ -135,6 +137,7 @@ export function policyToGraph(
       onFail: node.onFail ?? gate?.defaultOnFail ?? "escalate",
       onFailSet: node.onFail !== undefined,
       errors: errorsAt(path),
+      ...(node.provenance !== undefined && { provenance: node.provenance }),
     };
   };
 
@@ -182,6 +185,7 @@ export function policyToGraph(
         minConfidence: evaluator.minConfidence,
         model: evaluator.model ?? null,
         errors: errorsAt(`categories.${name}.evaluators[${index}]`),
+        ...(evaluator.provenance !== undefined && { provenance: evaluator.provenance }),
       });
       step(evaluator.id);
     });
@@ -194,6 +198,7 @@ export function policyToGraph(
       outcome: category.outcome,
       fallback: false,
       errors: errorsAt(`categories.${name}`),
+      ...(category.provenance !== undefined && { provenance: category.provenance }),
     });
     step(end);
   }
@@ -205,6 +210,7 @@ export function policyToGraph(
     outcome: policy.fallback,
     fallback: true,
     errors: errorsAt("fallback"),
+    ...(policy.fallbackProvenance !== undefined && { provenance: policy.fallbackProvenance }),
   });
   link(ROUTER_NODE, FALLBACK_END);
 

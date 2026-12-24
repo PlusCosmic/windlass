@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEFAULT_INSTRUCTIONS_PATH } from "../../github/run.js";
 import type { KeyedQueue } from "./queue.js";
 import type { Service } from "./service.js";
 import type { Repo, Store } from "./store.js";
@@ -116,7 +117,9 @@ export async function handleWebhook(deps: WebhookDeps, event: string, payload: u
       const repo = repoOf(data.repository, data.installation);
       if (data.ref !== `refs/heads/${data.repository.default_branch}`) return "ignored a push off the default branch";
       const touched = data.commits.some((commit) =>
-        [...commit.added, ...commit.modified, ...commit.removed].includes(deps.policyPath),
+        [...commit.added, ...commit.modified, ...commit.removed].some(
+          (file) => file === deps.policyPath || file === DEFAULT_INSTRUCTIONS_PATH,
+        ),
       );
       if (!touched) return "ignored a push that left the policy alone";
       await service.refreshPolicy(repo);

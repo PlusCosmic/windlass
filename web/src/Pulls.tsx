@@ -5,6 +5,7 @@ import type { FlowGraph, Trace } from "../../src/graph";
 import type { SimulatedPull } from "./api";
 import { copy } from "./copy/app";
 import { formatConfidence } from "./evaluators";
+import { pullKey, pullLabel } from "./trace";
 
 type Outcome = SimulatedPull["draft"]["outcome"];
 export type PullFilter = "all" | "changed";
@@ -20,10 +21,10 @@ function OutcomeMark({ outcome }: { outcome: Outcome }) {
 
 interface PullListProps {
   pulls: SimulatedPull[];
-  selected: number | null;
+  selected: string | null;
   filter: PullFilter;
   onFilterChange: (next: PullFilter) => void;
-  onSelect: (number: number | null) => void;
+  onSelect: (key: string | null) => void;
   /** Shown when there are no pull requests: whether importing can work, and how to start it. */
   canImport: boolean;
   importing: boolean;
@@ -77,17 +78,18 @@ export function PullList({
       {shown.length === 0 ? <p className="wl-muted wl-pulls-none">{copy.pulls.noneChanged}</p> : null}
       <ul className="wl-pull-list">
         {shown.map((pull) => {
+          const key = pullKey(pull);
           const moved = pull.current.outcome !== pull.draft.outcome;
           return (
-            <li key={pull.number}>
+            <li key={key}>
               <button
                 type="button"
-                className={cx("wl-pull", selected === pull.number && "wl-selected")}
-                aria-pressed={selected === pull.number}
-                onClick={() => onSelect(selected === pull.number ? null : pull.number)}
+                className={cx("wl-pull", selected === key && "wl-selected")}
+                aria-pressed={selected === key}
+                onClick={() => onSelect(selected === key ? null : key)}
               >
                 <span className="wl-pull-title">
-                  <span className="wl-pull-number">#{pull.number}</span> {pull.title}
+                  <span className="wl-pull-number">{pullLabel(pull)}</span> {pull.title}
                 </span>
                 <span className="wl-pull-meta">
                   <span className="wl-code">{pull.draft.intent?.category ?? copy.pulls.noCategory}</span>
@@ -174,17 +176,19 @@ export function PullDetail({ pull, trace, graph, githubRepo, onSelectNode }: Pul
     })),
   ];
 
+  const linkRepo = pull.repo && pull.repo !== "windlass/fixtures" ? pull.repo : githubRepo;
+
   return (
     <div className="wl-inspector">
       <header>
         <p className="ui-eyebrow">
-          #{pull.number} · {copy.pulls.state[pull.state]} · {copy.detail.by(pull.author)}
+          {pullLabel(pull)} · {copy.pulls.state[pull.state]} · {copy.detail.by(pull.author)}
         </p>
         <h2 className="wl-heading">{pull.title}</h2>
-        {githubRepo ? (
+        {linkRepo ? (
           <a
             className="wl-link"
-            href={`https://github.com/${githubRepo}/pull/${pull.number}`}
+            href={`https://github.com/${linkRepo}/pull/${pull.number}`}
             target="_blank"
             rel="noreferrer"
           >

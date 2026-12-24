@@ -17,6 +17,7 @@ import {
   type RunStatus,
 } from "./evaluators";
 import { Problems } from "./Problems";
+import { pullKey, pullLabel } from "./trace";
 
 type EvaluatorNode = Extract<FlowNode, { kind: "evaluator" }>;
 type EvaluatorChange = Omit<Extract<PolicyEdit, { type: "set_evaluator" }>, "type" | "at">;
@@ -169,8 +170,8 @@ function Runs({
   runner: RunnerStatus;
   valid: boolean;
   running: boolean;
-  selectedPull: number | null;
-  onSelectPull: (number: number) => void;
+  selectedPull: string | null;
+  onSelectPull: (key: string) => void;
   onRun: () => void;
 }) {
   const { runs, counts, runnable, retryable } = useMemo(() => evaluatorRuns(node.id, pulls), [node.id, pulls]);
@@ -204,16 +205,17 @@ function Runs({
           </div>
           <ul className="wl-runs">
             {runs.map((run) => {
+              const key = pullKey(run.pull);
               const reason = why(run.record);
               return (
-                <li key={run.pull.number}>
+                <li key={key}>
                   <button
                     type="button"
-                    className={cx("wl-run", selectedPull === run.pull.number && "wl-selected")}
-                    onClick={() => onSelectPull(run.pull.number)}
+                    className={cx("wl-run", selectedPull === key && "wl-selected")}
+                    onClick={() => onSelectPull(key)}
                   >
                     <span className="wl-run-title">
-                      <span className="wl-pull-number">#{run.pull.number}</span> {run.pull.title}
+                      <span className="wl-pull-number">{pullLabel(run.pull)}</span> {run.pull.title}
                     </span>
                     <span className={cx("wl-verdict", STATUS_TONE[run.status])}>{verdictLabel(run)}</span>
                     {reason ? <span className="wl-run-why">{reason}</span> : null}
@@ -252,14 +254,14 @@ export interface EvaluatorInspectorProps {
   catalog: EvaluatorCatalog;
   runner: RunnerStatus;
   pulls: SimulatedPull[];
-  selectedPull: number | null;
+  selectedPull: string | null;
   /** Whether the draft is a valid policy; an invalid one can't be run. */
   valid: boolean;
   /** A request to run the evaluators is on its way. */
   running: boolean;
   apply: Apply;
   onSelectNode: (id: string | null) => void;
-  onSelectPull: (number: number) => void;
+  onSelectPull: (key: string) => void;
   onRun: () => void;
 }
 

@@ -10,6 +10,8 @@ export interface EvaluatorRequest {
   evaluator: string;
   /** The question, with its placeholders filled from the declared intent. */
   question: string;
+  /** Trusted repo- or policy-level instructions (from DB or base branch), never from the PR. */
+  instructions?: string;
   model?: string;
   headSha: string;
   diff: string;

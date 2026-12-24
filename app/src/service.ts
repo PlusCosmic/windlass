@@ -4,10 +4,12 @@ import {
   decide,
   defaultGateRegistry,
   evaluatorPresets,
+  isStandalonePolicy,
   NOT_RUN_NO_RUNNER,
   parsePolicy,
   policyToGraph,
   QUESTION_PLACEHOLDERS,
+  resolvePolicy,
   type DecisionRecord,
   type EvaluatorPreset,
   type FlowGraph,
@@ -15,7 +17,12 @@ import {
   type PolicyError,
   type PolicyResult,
 } from "../../src/index.js";
-import { evaluatePullRequest, snapshotPullRequest, type Snapshot } from "../../github/run.js";
+import {
+  DEFAULT_INSTRUCTIONS_PATH,
+  evaluatePullRequest,
+  snapshotPullRequest,
+  type Snapshot,
+} from "../../github/run.js";
 import type { Evaluations, EvaluatorStatus } from "./evaluations.js";
 import { checkFor, type AppGitHubPort } from "./port.js";
 import type { PullState, Repo, Store, StoredPull } from "./store.js";
@@ -56,12 +63,14 @@ export interface GateInfo {
 }
 
 export interface SimulatedPull {
+  /** Present on cross-repo shared policy simulations (`owner/name`). */
+  repo?: string;
   number: number;
   title: string;
   author: string;
   state: PullState;
   headSha: string;
-  /** Decided under the policy on the default branch. */
+  /** Decided under the saved policy. */
   current: DecisionRecord;
   /** Decided under the draft; equal to `current` when no draft was given. */
   draft: DecisionRecord;
@@ -76,6 +85,12 @@ export interface Simulation {
   pulls: SimulatedPull[];
   /** Whether a runner is there to answer evaluators, and how much it has waiting. */
   evaluators: EvaluatorStatus;
+  /** True when this repository inherits from the shared policy rather than a standalone policy. */
+  inheriting?: boolean;
+  /** The shared policy YAML, when one is configured. */
+  sharedSource?: string | null;
+  /** Trusted `.windlass/instructions.md` read from the repo's default branch, if present. */
+  repoInstructionsFile?: string | null;
 }
 
 /** A runner works through its jobs one at a time, so a live PR may wait behind a replay. */
@@ -105,7 +120,7 @@ export class Service {
   }
 
   private get config() {
-    return { policyPath: this.options.policyPath };
+    return { policyPath: this.options.policyPath, instructionsPath: DEFAULT_INSTRUCTIONS_PATH, gates: this.gates };
   }
 
   private get evaluations(): Evaluations | undefined {
@@ -136,14 +151,20 @@ export class Service {
     const access = await this.github.forRepo(repo);
     if (!access?.write) throw new ServiceError(409, `Windlass can't report on ${repo.owner}/${repo.name}`);
 
+    const sharedPolicy = this.store.getSharedPolicy();
     const result = await evaluatePullRequest(access.port, number, {
       ...this.config,
+      ...(sharedPolicy !== null && { sharedPolicy }),
+      ...(repo.overrideSource !== null && { repoOverride: repo.overrideSource }),
       ...(this.evaluations && { evaluators: this.evaluations.runner("wait", repo.installationId) }),
       evaluatorTimeoutMs: this.options.evaluatorTimeoutMs ?? DEFAULT_EVALUATOR_TIMEOUT_MS,
     });
     if (result.status === "skipped") return null;
 
     const { snapshot, decision } = result;
+    if (snapshot.repoInstructions !== undefined) {
+      this.store.setInstructionsSource(repo.id, snapshot.repoInstructions);
+    }
     this.remember(repo, snapshot, decision);
     this.store.logDecision(repo.id, number, decision);
     await access.port.reportCheck(snapshot.pr.headSha, checkFor(decision, this.pullUrl(repo, number)));
@@ -173,23 +194,132 @@ export class Service {
     return access ? access.port.findOpenPullRequests(sha) : [];
   }
 
-  /** Re-reads the policy on the default branch. */
+  /** Re-reads the policy and optional `.windlass/instructions.md` on the default branch. */
   async refreshPolicy(repo: Repo, port?: AppGitHubPort): Promise<string | null> {
     const client = port ?? (await this.github.forRepo(repo))?.port;
     if (!client) return repo.policySource;
-    const source = await client.getFile(this.options.policyPath, await client.getDefaultBranch());
+    const branch = await client.getDefaultBranch();
+    const [source, instructions] = await Promise.all([
+      client.getFile(this.options.policyPath, branch),
+      client.getFile(DEFAULT_INSTRUCTIONS_PATH, branch),
+    ]);
     this.store.setPolicySource(repo.id, source);
+    this.store.setInstructionsSource(repo.id, instructions);
     return source;
   }
 
+  /** The YAML source shown in the editor for a repository (DB override, legacy repo policy, or empty overlay). */
+  repoEditSource(repo: Repo): string | null {
+    if (repo.overrideSource !== null) return repo.overrideSource;
+    if (repo.policySource !== null) return repo.policySource;
+    return this.store.getSharedPolicy() !== null ? "" : null;
+  }
+
+  /** Saves the shared policy directly to the database after validating it. */
+  saveSharedPolicy(source: string): { hash: string } {
+    const parsed = parsePolicy(source, this.gates);
+    if (!parsed.ok) throw new ServiceError(400, "the shared policy is invalid; fix its errors before saving");
+    this.store.setSharedPolicy(source, this.now().toISOString());
+    return { hash: parsed.hash };
+  }
+
+  /** Saves a repository's DB overlay (or clears it to inherit the shared policy unchanged). */
+  saveRepoPolicy(repo: Repo, source: string | null): { hash: string } {
+    const normalized = source !== null && source.trim() ? source : null;
+    const shared = this.store.getSharedPolicy();
+    if (normalized === null && shared === null) {
+      throw new ServiceError(400, "configure a shared policy before clearing a repository policy");
+    }
+    const resolved = this.resolveForRepo(repo, { override: normalized, useOverride: true });
+    if (!resolved.ok) throw new ServiceError(400, "the policy is invalid; fix its errors before saving");
+    this.store.setOverrideSource(repo.id, normalized);
+    return { hash: resolved.hash };
+  }
+
   /**
-   * Decides every stored PR of a repo twice: under the policy on the default
-   * branch and under `draft`. Nothing is written, here or on GitHub, and no
-   * model is asked anything: evaluators answer from stored verdicts or show as not run.
+   * Simulates the shared policy across every connected repository's stored PRs,
+   * resolving each repo's own overlay against the current vs draft shared policy.
+   */
+  async simulateShared(draft: string | null): Promise<Simulation & { source: string | null }> {
+    const currentShared = this.store.getSharedPolicy();
+    const draftShared = draft === null ? currentShared : draft;
+    const draftPolicy = draftShared !== null ? parsePolicy(draftShared, this.gates) : this.missingSharedPolicy();
+
+    const pulls: SimulatedPull[] = [];
+    for (const repo of this.store.listRepos()) {
+      const currentPolicy = this.resolveForRepo(repo, { shared: currentShared });
+      const nextPolicy = draft === null ? currentPolicy : this.resolveForRepo(repo, { shared: draftShared });
+      const options = {
+        gates: this.gates,
+        now: this.now,
+        ...(this.evaluations && { evaluators: this.evaluations.runner("cached", repo.installationId) }),
+      };
+      const slug = `${repo.owner}/${repo.name}`;
+      for (const pull of this.store.listPulls(repo.id)) {
+        const current = await decide(pull.input, { ...options, policy: currentPolicy });
+        pulls.push({
+          repo: slug,
+          number: pull.number,
+          title: pull.title,
+          author: pull.author,
+          state: pull.state,
+          headSha: pull.headSha,
+          current,
+          draft: nextPolicy === currentPolicy ? current : await decide(pull.input, { ...options, policy: nextPolicy }),
+        });
+      }
+    }
+
+    const drawable = draftPolicy.ok ? draftPolicy.policy : draftPolicy.partial;
+    const errors = draftPolicy.ok ? [] : draftPolicy.errors;
+    const drawn = drawable ? policyToGraph(drawable, this.gates, errors) : null;
+    return {
+      source: currentShared,
+      policy: { ok: draftPolicy.ok, hash: draftPolicy.hash, errors },
+      graph: drawn?.graph ?? null,
+      unplaced: drawn?.unplaced ?? errors,
+      pulls,
+      evaluators: this.evaluations?.status(null) ?? { online: false, models: [], queued: 0 },
+      inheriting: false,
+      sharedSource: currentShared,
+    };
+  }
+
+  /** Queues missing evaluator answers across all stored PRs under the shared policy draft. */
+  async evaluateShared(draft: string | null): Promise<{ queued: number }> {
+    if (!this.evaluations) throw new ServiceError(409, "this Windlass has no evaluator runner configured");
+    const shared = draft === null ? this.store.getSharedPolicy() : draft;
+    const parsed = shared !== null ? parsePolicy(shared, this.gates) : this.missingSharedPolicy();
+    if (!parsed.ok)
+      throw new ServiceError(400, "the shared policy is invalid; fix its errors before running evaluators");
+    if (!this.evaluations.status(null).online) {
+      throw new ServiceError(409, NOT_RUN_NO_RUNNER);
+    }
+
+    let queued = 0;
+    for (const repo of this.store.listRepos()) {
+      const policy = this.resolveForRepo(repo, { shared });
+      if (!policy.ok) continue;
+      const before = this.evaluations.status(repo.installationId).queued;
+      const evaluators = this.evaluations.runner("enqueue", repo.installationId);
+      for (const pull of this.store.listPulls(repo.id)) {
+        await decide(pull.input, { policy, gates: this.gates, now: this.now, evaluators });
+      }
+      queued += this.evaluations.status(repo.installationId).queued - before;
+    }
+    return { queued };
+  }
+
+  /**
+   * Decides every stored PR of a repo twice: under its current effective policy
+   * and under `draft`. Nothing is written, here or on GitHub, and no model is
+   * asked anything: evaluators answer from stored verdicts or show as not run.
    */
   async simulate(repo: Repo, draft: string | null): Promise<Simulation> {
-    const currentPolicy = this.parse(repo.policySource, repo);
-    const draftPolicy = draft === null ? currentPolicy : parsePolicy(draft, this.gates);
+    const shared = this.store.getSharedPolicy();
+    const currentPolicy = this.resolveForRepo(repo);
+    const draftPolicy =
+      draft === null ? currentPolicy : this.resolveForRepo(repo, { override: draft, useOverride: true });
     const options = {
       gates: this.gates,
       now: this.now,
@@ -210,6 +340,8 @@ export class Service {
       });
     }
 
+    const effectiveSource = draft !== null ? draft : (repo.overrideSource ?? repo.policySource ?? "");
+    const inheriting = shared !== null && !isStandalonePolicy(effectiveSource);
     const drawable = draftPolicy.ok ? draftPolicy.policy : draftPolicy.partial;
     const errors = draftPolicy.ok ? [] : draftPolicy.errors;
     const drawn = drawable ? policyToGraph(drawable, this.gates, errors) : null;
@@ -219,6 +351,9 @@ export class Service {
       unplaced: drawn?.unplaced ?? errors,
       pulls,
       evaluators: this.evaluations?.status(repo.installationId) ?? { online: false, models: [], queued: 0 },
+      inheriting,
+      sharedSource: shared,
+      repoInstructionsFile: repo.instructionsSource,
     };
   }
 
@@ -231,7 +366,8 @@ export class Service {
    */
   async evaluateStored(repo: Repo, draft: string | null): Promise<{ queued: number }> {
     if (!this.evaluations) throw new ServiceError(409, "this Windlass has no evaluator runner configured");
-    const policy = draft === null ? this.parse(repo.policySource, repo) : parsePolicy(draft, this.gates);
+    const policy =
+      draft === null ? this.resolveForRepo(repo) : this.resolveForRepo(repo, { override: draft, useOverride: true });
     if (!policy.ok) throw new ServiceError(400, "the policy is invalid; fix its errors before running evaluators");
     if (!this.evaluations.status(repo.installationId).online) {
       throw new ServiceError(409, NOT_RUN_NO_RUNNER);
@@ -300,12 +436,27 @@ export class Service {
     this.store.savePull(pull);
   }
 
-  private parse(source: string | null, repo: Repo): PolicyResult {
-    if (source !== null) return parsePolicy(source, this.gates);
+  private resolveForRepo(
+    repo: Repo,
+    opts?: { shared?: string | null; override?: string | null; useOverride?: boolean },
+  ): PolicyResult {
+    const shared = opts?.shared !== undefined ? opts.shared : this.store.getSharedPolicy();
+    const override = opts?.useOverride ? (opts.override ?? null) : (repo.overrideSource ?? repo.policySource);
+    if (shared === null && override === null) {
+      return {
+        ok: false,
+        hash: createHash("sha256").update("").digest("hex"),
+        errors: [{ path: "", message: `${repo.owner}/${repo.name} has no policy at ${this.options.policyPath}` }],
+      };
+    }
+    return resolvePolicy({ base: shared, override, extraInstructions: repo.instructionsSource }, this.gates);
+  }
+
+  private missingSharedPolicy(): PolicyResult {
     return {
       ok: false,
       hash: createHash("sha256").update("").digest("hex"),
-      errors: [{ path: "", message: `${repo.owner}/${repo.name} has no policy at ${this.options.policyPath}` }],
+      errors: [{ path: "", message: "no shared policy is configured yet" }],
     };
   }
 

@@ -36,6 +36,8 @@ interface CanvasProps {
   trace: Trace | null;
   selected: string | null;
   preludeExpanded: boolean;
+  /** True when the policy can be edited structurally from the canvas (shared or standalone). */
+  allowAdd: boolean;
   onTogglePrelude: () => void;
   onSelect: (id: string | null) => void;
   onAdd: (target: AddTarget) => void;
@@ -162,6 +164,11 @@ const PolicyNode = memo(function PolicyNode({ data }: NodeProps<PolicyCanvasNode
       {targetPosition ? <Handle type="target" position={targetPosition} isConnectable={false} /> : null}
       <div className="wl-node-head">
         {eyebrow ? <span className="wl-node-eyebrow">{eyebrow}</span> : null}
+        {node.provenance ? (
+          <span className={`wl-provenance wl-provenance-${node.provenance}`}>
+            {copy.canvas.provenance[node.provenance]}
+          </span>
+        ) : null}
         {status ? <span className="wl-node-status">{copy.canvas.status[status]}</span> : null}
         {!status && off > 0 ? (
           <span className="wl-node-count" title={copy.canvas.failing(off)}>
@@ -334,7 +341,7 @@ function summarizePrelude(
   status: TraceStatus | null;
   failedCheck: (typeof BUILTIN_CHECKS)[number] | null;
 } {
-  const off = new Set<number>();
+  const off = new Set<string>();
   for (const id of BUILTIN_CHECKS) {
     for (const pr of replay.nodes[id]?.off ?? []) off.add(pr);
   }
@@ -371,7 +378,17 @@ function handlePositions(
   return { targetPosition: Position.Left, sourcePosition: Position.Right };
 }
 
-function Flow({ graph, replay, trace, selected, preludeExpanded, onTogglePrelude, onSelect, onAdd }: CanvasProps) {
+function Flow({
+  graph,
+  replay,
+  trace,
+  selected,
+  preludeExpanded,
+  allowAdd,
+  onTogglePrelude,
+  onSelect,
+  onAdd,
+}: CanvasProps) {
   const { theme } = useAppearance();
   const { fitView, getViewport, setViewport } = useReactFlow();
   const layout = useMemo(() => layoutGraph(graph, { preludeExpanded }), [graph, preludeExpanded]);
@@ -456,7 +473,7 @@ function Flow({ graph, replay, trace, selected, preludeExpanded, onTogglePrelude
     for (const edge of graph.edges) {
       if (!preludeExpanded && PRELUDE_IDS.has(edge.source) && PRELUDE_IDS.has(edge.target)) continue;
       const source = !preludeExpanded && edge.source === "intent" ? PRELUDE_NODE : edge.source;
-      const add = edge.id in layout.addOn ? { category: layout.addOn[edge.id] ?? null } : null;
+      const add = allowAdd && edge.id in layout.addOn ? { category: layout.addOn[edge.id] ?? null } : null;
       const active = trace?.edges.includes(edge.id) ?? false;
       result.push({
         id: edge.id,
@@ -477,7 +494,7 @@ function Flow({ graph, replay, trace, selected, preludeExpanded, onTogglePrelude
       });
     }
     return result;
-  }, [graph, layout, trace, replay, preludeExpanded, onAdd]);
+  }, [graph, layout, trace, replay, preludeExpanded, allowAdd, onAdd]);
 
   // Refit when the policy's shape or prelude expansion changes, not when a selection does.
   const shape = `${graph.nodes.length}:${graph.lanes.join(",")}:${preludeExpanded}`;

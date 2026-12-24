@@ -21,7 +21,8 @@ export const copy = {
   },
 
   repo: {
-    label: "Repository",
+    label: "Policy scope",
+    shared: "Shared policy",
     none: {
       title: "No repositories yet",
       app: "Install the Windlass GitHub App on a repository and it will appear here.",
@@ -31,13 +32,21 @@ export const copy = {
 
   toolbar: {
     draft: "Unsaved draft",
-    saved: "Matches the default branch",
+    saved: "Saved",
+    inheriting: "Inherits shared",
+    overridden: "Overrides shared",
     invalid: "Draft is invalid",
     undo: "Undo",
     reset: "Discard draft",
+    config: "Config",
     yaml: "YAML",
     copy: "Copy YAML",
     copied: "Policy copied",
+    save: "Save",
+    saving: "Saving…",
+    savedToast: "Policy saved",
+    resetOverrides: "Reset overrides",
+    resetOverridesDone: "Repository overrides cleared",
     propose: "Open pull request",
     proposing: "Opening…",
     proposed: "Pull request opened",
@@ -148,10 +157,64 @@ export const copy = {
       low_confidence: "unsure",
       visited: "reached",
     },
+    provenance: {
+      shared: "shared",
+      override: "override",
+      repo: "repo",
+    },
   },
 
   panel: {
-    tabs: { node: "Node", pull: "Pull request", yaml: "YAML", label: "What the side panel shows" },
+    tabs: {
+      node: "Node",
+      pull: "Pull request",
+      yaml: "YAML",
+      config: "Config",
+      repoConfig: "Repo overrides",
+      label: "What the side panel shows",
+    },
+  },
+
+  config: {
+    sharedEyebrow: "Shared policy",
+    sharedTitle: "Variables & instructions",
+    sharedBody:
+      "Every connected repository inherits these defaults unless it overrides them. Reference variables as {{vars.name}} in gates or evaluator questions.",
+    repoEyebrow: "Repository overlay",
+    repoTitle: "Overrides & instructions",
+    repoInheriting:
+      "This repository inherits the shared policy. Customize variables, add repository instructions, or edit the YAML overlay for structural overrides.",
+    openShared: "Edit shared policy",
+    varsTitle: "Variables",
+    varsNone: "No variables defined yet.",
+    varInherited: (value: string) => `Shared default: ${value}`,
+    varOverridden: "Overridden for this repository",
+    varReset: "Reset",
+    varRemove: "Remove",
+    varListHint: "One value per line",
+    varAddTitle: "Add variable",
+    varName: "Name",
+    varNameHint: "snake_case, used as {{vars.name}}",
+    varKind: "Type",
+    varKindList: "List (e.g. path globs)",
+    varKindText: "Text",
+    varAdd: "Add variable",
+    instructionsTitle: "Instructions",
+    instructionsSharedHint: "Trusted context appended to evaluator prompts across all repositories.",
+    instructionsRepoHint:
+      "Trusted repository-specific guidance appended to evaluator prompts (e.g. where tests or feature flags live).",
+    instructionsPlaceholder: "e.g. Feature flags live in src/flags.ts and default off. Unit tests live under tests/.",
+    instructionsFileTitle: "Checked-in .windlass/instructions.md",
+    instructionsFileHint: "Read from the default branch and appended automatically.",
+    resetOverridesHint: "Clear all DB overrides for this repository and inherit the shared policy unchanged.",
+  },
+
+  inherited: {
+    notice: "This node comes from the shared policy.",
+    body: "Edit shared structure in Shared policy, or customize variables, instructions and structural overrides for this repository in Repo overrides or YAML.",
+    openShared: "Open shared policy",
+    openConfig: "Open repo overrides",
+    openYaml: "Open overlay YAML",
   },
 
   inspector: {
@@ -300,7 +363,7 @@ export const copy = {
     changes: (files: number, additions: number, deletions: number) =>
       `${files} file${files === 1 ? "" : "s"}, +${additions} −${deletions}`,
     underDraft: "Under the draft",
-    underCurrent: "On the default branch",
+    underCurrent: "Saved policy",
     same: "The draft decides this pull request the same way.",
     reasons: "Why",
     noReasons: "Every node passed.",
