@@ -2,7 +2,7 @@ import type { DecisionOutcome, DecisionRecord, EvaluatorStatus } from "./decisio
 import type { GateRegistry } from "./gates/registry.js";
 import type { GateStatus } from "./gates/types.js";
 import type { PolicyError } from "./policy/parse.js";
-import type { FailOutcome, NodeProvenance, Outcome, Policy } from "./policy/types.js";
+import type { EvaluatorFailOutcome, FailOutcome, NodeProvenance, Outcome, Policy } from "./policy/types.js";
 
 /**
  * The policy as a flowchart: what the editor draws and a decision is traced over.
@@ -71,6 +71,8 @@ export type FlowNode =
       questionFromPreset: boolean;
       minConfidence: number;
       model: string | null;
+      /** What a fail verdict contributes: `escalate` or `review`. */
+      onFail: EvaluatorFailOutcome;
     })
   | (NodeBase & { kind: "outcome"; outcome: Outcome; fallback: boolean });
 
@@ -184,6 +186,7 @@ export function policyToGraph(
         questionFromPreset: evaluator.questionFromPreset,
         minConfidence: evaluator.minConfidence,
         model: evaluator.model ?? null,
+        onFail: evaluator.onFail ?? policy.defaults.onEvaluatorError,
         errors: errorsAt(`categories.${name}.evaluators[${index}]`),
         ...(evaluator.provenance !== undefined && { provenance: evaluator.provenance }),
       });

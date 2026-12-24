@@ -1,7 +1,7 @@
 import type { CheckRun } from "../../src/index.js";
 import { COMMENT_MARKER } from "../../github/comment.js";
 import type { Comment, PullRequestData } from "../../github/port.js";
-import type { AppGitHubPort, CheckReport, ProposedFile } from "./port.js";
+import type { AppGitHubPort, CheckReport, MergeMethod, ProposedFile, PullReviewInput } from "./port.js";
 import type { GitHubAccess } from "./service.js";
 
 export const POLICY = `# The test policy.
@@ -46,6 +46,9 @@ export class FakeGitHub implements AppGitHubPort {
   labels = new Map<number, string[]>();
   reports: { sha: string; check: CheckReport }[] = [];
   proposals: ProposedFile[] = [];
+  reviews: { number: number; review: PullReviewInput }[] = [];
+  merges: { number: number; headSha: string; method: MergeMethod }[] = [];
+  tarball: Uint8Array = new Uint8Array([0x1f, 0x8b]);
 
   add(pr: PullRequestData, diff = DOCS_DIFF): this {
     this.pulls.set(pr.number, pr);
@@ -105,6 +108,20 @@ export class FakeGitHub implements AppGitHubPort {
   async proposeFile(file: ProposedFile) {
     this.proposals.push(file);
     return "https://github.com/acme/app/pull/99";
+  }
+  async downloadTarball() {
+    return this.tarball;
+  }
+  async submitReview(number: number, review: PullReviewInput) {
+    this.reviews.push({ number, review });
+  }
+  async mergePullRequest(number: number, headSha: string, method: MergeMethod) {
+    this.merges.push({ number, headSha, method });
+    const pr = this.pulls.get(number);
+    if (pr) {
+      pr.merged = true;
+      pr.state = "closed";
+    }
   }
 }
 

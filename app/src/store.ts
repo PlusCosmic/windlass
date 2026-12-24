@@ -1,7 +1,8 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { DecisionRecord, PullRequestInput } from "../../src/index.js";
+import type { DecisionRecord, PullRequestInput, ReviewComment } from "../../src/index.js";
+import type { MergeMethod } from "./port.js";
 
 export interface Repo {
   id: number;
@@ -15,6 +16,26 @@ export interface Repo {
   overrideSource: string | null;
   /** Optional `.windlass/instructions.md` on the default branch, as last seen. */
   instructionsSource: string | null;
+  /** When true, PRs resolving to `merge` are merged automatically via GitHub API. Defaults to false (shadow mode). */
+  autoMerge: boolean;
+  /** GitHub merge method used when `autoMerge` is enabled. */
+  mergeMethod: MergeMethod;
+  /** Optional per-repo override for the outbound authoring-agent webhook URL (e.g. T3 Code). */
+  webhookUrl: string | null;
+}
+
+export interface StoredReview {
+  id: number;
+  repoId: number;
+  number: number;
+  round: number;
+  headSha: string;
+  verdict: "approve" | "request_changes";
+  model: string;
+  summary: string;
+  comments: ReviewComment[];
+  webhookStatus: string | null;
+  createdAt: string;
 }
 
 export type PullState = "open" | "closed" | "merged";
@@ -47,6 +68,9 @@ CREATE TABLE IF NOT EXISTS repos (
   policy_source TEXT,
   override_source TEXT,
   instructions_source TEXT,
+  auto_merge INTEGER NOT NULL DEFAULT 0,
+  merge_method TEXT NOT NULL DEFAULT 'squash',
+  webhook_url TEXT,
   UNIQUE (owner, name)
 );
 CREATE TABLE IF NOT EXISTS pulls (
@@ -92,6 +116,21 @@ CREATE TABLE IF NOT EXISTS verdicts (
   duration_ms INTEGER,
   created_at TEXT NOT NULL
 );
+-- Agent code review rounds per pull request.
+CREATE TABLE IF NOT EXISTS reviews (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  repo_id INTEGER NOT NULL REFERENCES repos (id) ON DELETE CASCADE,
+  number INTEGER NOT NULL,
+  round INTEGER NOT NULL,
+  head_sha TEXT NOT NULL,
+  verdict TEXT NOT NULL,
+  model TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  comments TEXT NOT NULL,
+  webhook_status TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS reviews_by_pull ON reviews (repo_id, number, round);
 `;
 
 const SHARED_POLICY_KEY = "shared_policy";
@@ -104,6 +143,23 @@ interface RepoRow {
   policy_source: string | null;
   override_source: string | null;
   instructions_source: string | null;
+  auto_merge: number;
+  merge_method: string;
+  webhook_url: string | null;
+}
+
+interface ReviewRow {
+  id: number;
+  repo_id: number;
+  number: number;
+  round: number;
+  head_sha: string;
+  verdict: string;
+  model: string;
+  summary: string;
+  comments: string;
+  webhook_status: string | null;
+  created_at: string;
 }
 
 interface PullRow {
@@ -168,17 +224,21 @@ export class Store {
     );
     if (!columns.has("override_source")) this.db.exec("ALTER TABLE repos ADD COLUMN override_source TEXT");
     if (!columns.has("instructions_source")) this.db.exec("ALTER TABLE repos ADD COLUMN instructions_source TEXT");
+    if (!columns.has("auto_merge")) this.db.exec("ALTER TABLE repos ADD COLUMN auto_merge INTEGER NOT NULL DEFAULT 0");
+    if (!columns.has("merge_method")) {
+      this.db.exec("ALTER TABLE repos ADD COLUMN merge_method TEXT NOT NULL DEFAULT 'squash'");
+    }
+    if (!columns.has("webhook_url")) this.db.exec("ALTER TABLE repos ADD COLUMN webhook_url TEXT");
   }
 
-  getSharedPolicy(): string | null {
-    const row = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(SHARED_POLICY_KEY) as
-      { value: string } | undefined;
+  getSetting(key: string): string | null {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as { value: string } | undefined;
     return row ? row.value : null;
   }
 
-  setSharedPolicy(source: string | null, at: string = new Date().toISOString()): void {
-    if (source === null) {
-      this.db.prepare("DELETE FROM settings WHERE key = ?").run(SHARED_POLICY_KEY);
+  setSetting(key: string, value: string | null, at: string = new Date().toISOString()): void {
+    if (value === null) {
+      this.db.prepare("DELETE FROM settings WHERE key = ?").run(key);
       return;
     }
     this.db
@@ -186,7 +246,15 @@ export class Store {
         `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
          ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
       )
-      .run(SHARED_POLICY_KEY, source, at);
+      .run(key, value, at);
+  }
+
+  getSharedPolicy(): string | null {
+    return this.getSetting(SHARED_POLICY_KEY);
+  }
+
+  setSharedPolicy(source: string | null, at: string = new Date().toISOString()): void {
+    this.setSetting(SHARED_POLICY_KEY, source, at);
   }
 
   close(): void {
@@ -239,6 +307,50 @@ export class Store {
 
   setInstructionsSource(repoId: number, source: string | null): void {
     this.db.prepare("UPDATE repos SET instructions_source = ? WHERE id = ?").run(source, repoId);
+  }
+
+  setRepoSettings(
+    repoId: number,
+    settings: { autoMerge?: boolean; mergeMethod?: MergeMethod; webhookUrl?: string | null },
+  ): void {
+    if (settings.autoMerge !== undefined) {
+      this.db.prepare("UPDATE repos SET auto_merge = ? WHERE id = ?").run(settings.autoMerge ? 1 : 0, repoId);
+    }
+    if (settings.mergeMethod !== undefined) {
+      this.db.prepare("UPDATE repos SET merge_method = ? WHERE id = ?").run(settings.mergeMethod, repoId);
+    }
+    if (settings.webhookUrl !== undefined) {
+      this.db.prepare("UPDATE repos SET webhook_url = ? WHERE id = ?").run(settings.webhookUrl, repoId);
+    }
+  }
+
+  listReviews(repoId: number, number: number): StoredReview[] {
+    const rows = this.db
+      .prepare("SELECT * FROM reviews WHERE repo_id = ? AND number = ? ORDER BY round ASC, id ASC")
+      .all(repoId, number) as unknown as ReviewRow[];
+    return rows.map(toReview);
+  }
+
+  saveReview(review: Omit<StoredReview, "id">): StoredReview {
+    const result = this.db
+      .prepare(
+        `INSERT INTO reviews (repo_id, number, round, head_sha, verdict, model, summary, comments, webhook_status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        review.repoId,
+        review.number,
+        review.round,
+        review.headSha,
+        review.verdict,
+        review.model,
+        review.summary,
+        JSON.stringify(review.comments),
+        review.webhookStatus,
+        review.createdAt,
+      );
+    const id = Number(result.lastInsertRowid);
+    return { id, ...review };
   }
 
   savePull(pull: StoredPull): void {
@@ -375,6 +487,27 @@ function toRepo(row: RepoRow): Repo {
     policySource: row.policy_source,
     overrideSource: row.override_source,
     instructionsSource: row.instructions_source,
+    autoMerge: row.auto_merge === 1,
+    mergeMethod: (row.merge_method === "merge" || row.merge_method === "rebase"
+      ? row.merge_method
+      : "squash") as MergeMethod,
+    webhookUrl: row.webhook_url,
+  };
+}
+
+function toReview(row: ReviewRow): StoredReview {
+  return {
+    id: row.id,
+    repoId: row.repo_id,
+    number: row.number,
+    round: row.round,
+    headSha: row.head_sha,
+    verdict: row.verdict === "approve" ? "approve" : "request_changes",
+    model: row.model,
+    summary: row.summary,
+    comments: JSON.parse(row.comments) as ReviewComment[],
+    webhookStatus: row.webhook_status,
+    createdAt: row.created_at,
   };
 }
 

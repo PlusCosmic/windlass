@@ -11,6 +11,8 @@ export interface Intent {
   issue?: number;
   /** Feature flag name, for categories like `flagged_feature`. */
   flag?: string;
+  /** Authoring agent thread ID (e.g. T3 Code thread) to notify when agent code review requests changes. */
+  thread?: string;
 }
 
 export type IntentResult = { ok: true; intent: Intent } | { ok: false; reason: string };
@@ -25,6 +27,11 @@ const IntentSchema = z.object({
   flag: z
     .string()
     .regex(/^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}$/, "must be a flag key (letters, digits and _ . : / -)")
+    .optional(),
+  // Plain thread identifier (never a URL or prose) sent inside the signed outbound webhook payload.
+  thread: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/, "must be a thread id (letters, digits and _ . : -)")
     .optional(),
 });
 
@@ -56,10 +63,11 @@ export function parseIntent(body: string): IntentResult {
     return { ok: false, reason: `malformed \`windlass\` block: ${where} ${issue?.message ?? "is invalid"}` };
   }
 
-  const { category, issue, flag } = parsed.data;
+  const { category, issue, flag, thread } = parsed.data;
   const intent: Intent = { category };
   if (issue !== undefined) intent.issue = issue;
   if (flag !== undefined) intent.flag = flag;
+  if (thread !== undefined) intent.thread = thread;
   return { ok: true, intent };
 }
 

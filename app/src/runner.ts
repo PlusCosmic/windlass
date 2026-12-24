@@ -1,9 +1,14 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { RunnerConfig } from "./config.js";
 import type { EvaluationJob, JobResult } from "./evaluations.js";
 
 /**
  * Something that can put one question to a model: a subscription CLI, an API
- * key, another vendor. It gets the prompt and the schema, and nothing else.
+ * key, another vendor. Evaluators get only the prompt and schema; review jobs
+ * also get a read-only unpacked repo directory in `cwd`.
  */
 export interface ModelBackend {
   name: string;
@@ -11,7 +16,7 @@ export interface ModelBackend {
    * Asks the model. `model` is one of the runner's configured models. Resolves
    * with the answer or the reason there is none; never rejects for a model-side failure.
    */
-  ask(job: EvaluationJob & { model: string }, signal: AbortSignal): Promise<JobResult>;
+  ask(job: EvaluationJob & { model: string; cwd?: string }, signal: AbortSignal): Promise<JobResult>;
 }
 
 export interface RunnerDeps {
@@ -52,7 +57,7 @@ export async function runRunner(deps: RunnerDeps, stop: AbortSignal): Promise<vo
     }
     if (!job) continue;
 
-    const result = await answer(job, config, backend, deps.askTimeoutMs ?? 10 * 60_000, stop);
+    const result = await answer(job, config, backend, doFetch, headers, deps.askTimeoutMs ?? 10 * 60_000, stop);
     log(
       result.ok
         ? `answered ${job.id} with ${result.model} in ${result.durationMs ?? "?"} ms`
@@ -93,6 +98,8 @@ async function answer(
   job: EvaluationJob,
   config: RunnerConfig,
   backend: ModelBackend,
+  doFetch: typeof fetch,
+  headers: Record<string, string>,
   timeoutMs: number,
   stop: AbortSignal,
 ): Promise<JobResult> {
@@ -103,12 +110,45 @@ async function answer(
     return { ok: false, kind: "error", message: `this runner does not offer the model \`${model}\`` };
   }
   const started = Date.now();
+  let workspace: { root: string; repoDir: string } | null = null;
   try {
-    const result = await backend.ask({ ...job, model }, AbortSignal.any([stop, AbortSignal.timeout(timeoutMs)]));
+    const signal = AbortSignal.any([stop, AbortSignal.timeout(timeoutMs)]);
+    if (job.kind === "review" && job.archivePath) {
+      workspace = await fetchAndUnpackArchive(doFetch, config.appUrl, job.archivePath, headers, signal);
+    }
+    const result = await backend.ask({ ...job, model, ...(workspace && { cwd: workspace.repoDir }) }, signal);
     return result.ok ? { ...result, durationMs: Date.now() - started } : result;
   } catch (error) {
     return { ok: false, kind: "error", message: message(error) };
+  } finally {
+    if (workspace) rmSync(workspace.root, { recursive: true, force: true });
   }
+}
+
+async function fetchAndUnpackArchive(
+  doFetch: typeof fetch,
+  appUrl: string,
+  archivePath: string,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+): Promise<{ root: string; repoDir: string }> {
+  if (!archivePath.startsWith("/runner/v1/jobs/")) {
+    throw new Error("invalid archive path from App");
+  }
+  const response = await doFetch(`${appUrl}${archivePath}`, {
+    method: "GET",
+    headers: { authorization: headers.authorization ?? "" },
+    signal,
+  });
+  if (!response.ok) throw new Error(`could not download review archive: HTTP ${response.status}`);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const root = mkdtempSync(join(tmpdir(), "windlass-review-"));
+  const tarPath = join(root, "repo.tar.gz");
+  const repoDir = join(root, "repo");
+  mkdirSync(repoDir);
+  writeFileSync(tarPath, bytes);
+  execFileSync("tar", ["-xzf", tarPath, "--strip-components=1", "-C", repoDir]);
+  return { root, repoDir };
 }
 
 function sleep(ms: number, stop: AbortSignal): Promise<void> {

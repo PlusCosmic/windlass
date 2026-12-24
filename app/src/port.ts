@@ -21,6 +21,21 @@ export interface ProposedFile {
   body: string;
 }
 
+export type MergeMethod = "squash" | "merge" | "rebase";
+
+export interface PullReviewCommentInput {
+  path: string;
+  line?: number;
+  body: string;
+}
+
+export interface PullReviewInput {
+  commitId: string;
+  event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
+  body: string;
+  comments: PullReviewCommentInput[];
+}
+
 /** What the App needs from GitHub beyond judging one PR. */
 export interface AppGitHubPort extends GitHubPort {
   getDefaultBranch(): Promise<string>;
@@ -29,16 +44,26 @@ export interface AppGitHubPort extends GitHubPort {
   reportCheck(sha: string, check: CheckReport): Promise<void>;
   /** Opens a PR against the default branch that changes one file. Returns its URL. */
   proposeFile(file: ProposedFile): Promise<string>;
+  /** Downloads a `.tar.gz` archive of the repository at `ref` (used for read-only agent review). */
+  downloadTarball(ref: string): Promise<Uint8Array>;
+  /** Submits a GitHub pull request review (`APPROVE` or `REQUEST_CHANGES`). */
+  submitReview(number: number, review: PullReviewInput): Promise<void>;
+  /** Merges a PR, guarded by the exact `headSha` so a concurrent push cannot slip through. */
+  mergePullRequest(number: number, headSha: string, method: MergeMethod): Promise<void>;
 }
 
 export const CHECK_NAME = "Windlass";
 
 /**
- * The check run for a decision. Shadow mode: Windlass enforces nothing, so an
- * escalation or a block is reported as neutral, never as a failing check that
- * could hold a PR up.
+ * The check run for a decision. Never reports a failing check: escalations,
+ * agent reviews and blocks are neutral so Windlass never breaks branch protection
+ * unintentionally.
  */
-export function checkFor(decision: DecisionRecord, detailsUrl?: string): CheckReport {
+export function checkFor(
+  decision: DecisionRecord,
+  detailsUrl?: string,
+  options: { autoMerge?: boolean; merged?: boolean } = {},
+): CheckReport {
   const details = detailsUrl === undefined ? {} : { detailsUrl };
   if (decision.outcome === "pending") {
     return {
@@ -48,17 +73,36 @@ export function checkFor(decision: DecisionRecord, detailsUrl?: string): CheckRe
       ...details,
     };
   }
-  const titles = { merge: "Would merge", escalate: "Needs human review", block: "Blocked" } as const;
+  if (decision.outcome === "merge" && options.merged) {
+    return {
+      status: "completed",
+      conclusion: "success",
+      title: "Auto-merged",
+      summary: "Every check passed and Windlass merged the pull request.",
+      ...details,
+    };
+  }
+  const titles = {
+    merge: "Would merge",
+    review: "Agent code review",
+    escalate: "Needs human review",
+    block: "Blocked",
+  } as const;
+  const suffix = options.autoMerge ? "" : " (shadow mode)";
   const count = decision.reasons.length;
   return {
     status: "completed",
     conclusion: decision.outcome === "merge" ? "success" : "neutral",
-    title: `${titles[decision.outcome]} (shadow mode)`,
+    title: `${titles[decision.outcome]}${suffix}`,
     // The reasons can quote attacker-controlled text; they are in Windlass's comment, escaped. Counts only here.
     summary:
       decision.outcome === "merge"
-        ? "Every gate passed. Shadow mode: nothing was merged."
-        : `${count} reason${count === 1 ? "" : "s"}; see Windlass's comment on the pull request.`,
+        ? options.autoMerge
+          ? "Every gate passed."
+          : "Every gate passed. Shadow mode: nothing was merged."
+        : decision.outcome === "review"
+          ? "Escalated to agent code review; see Windlass's review on the pull request."
+          : `${count} reason${count === 1 ? "" : "s"}; see Windlass's comment on the pull request.`,
     ...details,
   };
 }
@@ -120,5 +164,61 @@ export class AppOctokitPort extends OctokitPort implements AppGitHubPort {
       body: file.body,
     });
     return pr.html_url;
+  }
+
+  async downloadTarball(ref: string): Promise<Uint8Array> {
+    const response = await this.octokit.rest.repos.downloadTarballArchive({ ...this.repo, ref });
+    if (response.data instanceof ArrayBuffer) return new Uint8Array(response.data);
+    if (ArrayBuffer.isView(response.data)) {
+      return new Uint8Array(response.data.buffer, response.data.byteOffset, response.data.byteLength);
+    }
+    throw new Error("GitHub did not return tarball bytes");
+  }
+
+  async submitReview(number: number, review: PullReviewInput): Promise<void> {
+    const inline = review.comments
+      .filter((c): c is { path: string; line: number; body: string } => c.line !== undefined && c.line > 0)
+      .map((c) => ({ path: c.path, line: c.line, side: "RIGHT" as const, body: c.body }));
+    const fileOnly = review.comments.filter((c) => c.line === undefined || c.line <= 0);
+    const bodyWithExtras =
+      fileOnly.length > 0
+        ? [review.body, "", ...fileOnly.map((c) => `- \`${c.path}\`: ${c.body}`)].join("\n")
+        : review.body;
+
+    try {
+      await this.octokit.rest.pulls.createReview({
+        ...this.repo,
+        pull_number: number,
+        commit_id: review.commitId,
+        event: review.event,
+        body: bodyWithExtras,
+        ...(inline.length > 0 && { comments: inline }),
+      });
+    } catch (error) {
+      // GitHub returns 422 if an inline comment points outside a diff hunk; retry with findings in the review body.
+      const status = typeof error === "object" && error !== null && "status" in error ? error.status : null;
+      if (status !== 422 || inline.length === 0) throw error;
+      const fallbackBody = [
+        review.body,
+        "",
+        ...review.comments.map((c) => `- \`${c.path}${c.line ? `:${c.line}` : ""}\`: ${c.body}`),
+      ].join("\n");
+      await this.octokit.rest.pulls.createReview({
+        ...this.repo,
+        pull_number: number,
+        commit_id: review.commitId,
+        event: review.event,
+        body: fallbackBody,
+      });
+    }
+  }
+
+  async mergePullRequest(number: number, headSha: string, method: MergeMethod): Promise<void> {
+    await this.octokit.rest.pulls.merge({
+      ...this.repo,
+      pull_number: number,
+      sha: headSha,
+      merge_method: method,
+    });
   }
 }

@@ -23,7 +23,7 @@ import {
   IconLogout,
   IconX,
 } from "@tabler/icons-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { START_NODE } from "../../src/graph";
 import type { PolicyEdit } from "../../src/policy/edit";
 import { api, type RunnerStatus } from "./api";
@@ -188,12 +188,16 @@ export function App() {
     });
   }, []);
 
-  // Changing repository leaves nothing of the old one selected.
+  // Changing repository (after initial load) leaves nothing of the old one selected.
+  const previousRepo = useRef<string | null>(null);
   useEffect(() => {
-    setSelectedNode(null);
-    setAdding(null);
-    setRightSheet(null);
-    setPrFilter("all");
+    if (previousRepo.current !== null && previousRepo.current !== repo) {
+      setSelectedNode(null);
+      setAdding(null);
+      setRightSheet(null);
+      setPrFilter("all");
+    }
+    if (repo !== null) previousRepo.current = repo;
   }, [repo]);
 
   // Escape dismisses open floating sheets, right sheet first.
@@ -287,6 +291,31 @@ export function App() {
       toast.show({ message: (error instanceof Error && error.message) || copy.errors.generic, tone: "error" });
     } finally {
       setBusy(null);
+    }
+  };
+
+  const saveGlobalSettings = async (settings: { webhookUrl?: string | null }) => {
+    try {
+      await api.saveGlobalSettings(settings);
+      await editor.refresh();
+      toast.show({ message: copy.config.webhookSaved });
+    } catch (error) {
+      toast.show({ message: (error instanceof Error && error.message) || copy.errors.generic, tone: "error" });
+    }
+  };
+
+  const saveRepoSettings = async (settings: {
+    autoMerge?: boolean;
+    mergeMethod?: "squash" | "merge" | "rebase";
+    webhookUrl?: string | null;
+  }) => {
+    if (!repo || isShared) return;
+    try {
+      await api.saveRepoSettings(repo, settings);
+      await editor.refresh();
+      toast.show({ message: copy.config.settingsSaved });
+    } catch (error) {
+      toast.show({ message: (error instanceof Error && error.message) || copy.errors.generic, tone: "error" });
     }
   };
 
@@ -476,8 +505,8 @@ export function App() {
 
               {pulls.length > 0 ? (
                 <div className="wl-hud-counts">
-                  {(["merge", "escalate", "block", "pending"] as const).map((outcome) =>
-                    counts[outcome] === 0 && outcome === "pending" ? null : (
+                  {(["merge", "review", "escalate", "block", "pending"] as const).map((outcome) =>
+                    counts[outcome] === 0 && (outcome === "pending" || outcome === "review") ? null : (
                       <span key={outcome} className={`wl-hud-count wl-tone-${outcome}`}>
                         <strong>{counts[outcome]}</strong> {copy.hud.outcomeShort[outcome]}
                       </span>
@@ -614,8 +643,14 @@ export function App() {
                     sharedSource={simulation?.sharedSource ?? null}
                     repoInstructionsFile={simulation?.repoInstructionsFile ?? null}
                     hasSavedOverride={editor.hasSavedOverride}
+                    runner={simulation?.evaluators ?? NO_RUNNER}
+                    repoSettings={simulation?.repoSettings ?? null}
+                    globalWebhookUrl={simulation?.globalWebhookUrl ?? null}
+                    hasWebhookSecret={simulation?.hasWebhookSecret ?? false}
                     busy={busy === "save"}
                     apply={apply}
+                    onSaveGlobalSettings={saveGlobalSettings}
+                    onSaveRepoSettings={saveRepoSettings}
                     onOpenShared={() => {
                       setSelectedPull(null);
                       editor.selectRepo(SHARED_TARGET);
