@@ -56,10 +56,10 @@ export function replay(graph: FlowGraph, pulls: readonly SimulatedPull[]): Repla
   return { traces, nodes, edges };
 }
 
-export type OutcomeCounts = Record<"merge" | "escalate" | "block" | "pending", number>;
+export type OutcomeCounts = Record<"merge" | "review" | "escalate" | "block" | "pending", number>;
 
 export function countOutcomes(pulls: readonly SimulatedPull[], which: "current" | "draft"): OutcomeCounts {
-  const counts: OutcomeCounts = { merge: 0, escalate: 0, block: 0, pending: 0 };
+  const counts: OutcomeCounts = { merge: 0, review: 0, escalate: 0, block: 0, pending: 0 };
   for (const pull of pulls) counts[pull[which].outcome]++;
   return counts;
 }

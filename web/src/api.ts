@@ -1,6 +1,6 @@
 import type { EvaluatorCatalog, GateInfo, Simulation } from "../../app/src/service";
 
-export type { EvaluatorCatalog, GateInfo, SimulatedPull, Simulation } from "../../app/src/service";
+export type { EvaluatorCatalog, GateInfo, RepoSettingsInfo, SimulatedPull, Simulation } from "../../app/src/service";
 
 /** Whether a runner is there to answer evaluators, and how many questions it has waiting. */
 export type RunnerStatus = Simulation["evaluators"];
@@ -64,11 +64,17 @@ export const api = {
   simulateShared: (policy: string | null, signal?: AbortSignal) =>
     call<SimulationResponse>("/api/shared-policy/simulate", { policy }, signal),
   saveShared: (policy: string) => call<{ ok: true; hash: string }>("/api/shared-policy", { policy }, undefined, "PUT"),
+  saveGlobalSettings: (settings: { webhookUrl?: string | null }) =>
+    call<{ ok: true }>("/api/settings", settings, undefined, "PUT"),
   evaluateShared: (policy: string | null) => call<{ queued: number }>("/api/shared-policy/evaluate", { policy }),
   simulate: (repo: string, policy: string | null, signal?: AbortSignal) =>
     call<SimulationResponse>(`${repoPath(repo)}/simulate`, { policy }, signal),
   saveRepoPolicy: (repo: string, policy: string | null) =>
     call<{ ok: true; hash: string }>(`${repoPath(repo)}/policy`, { policy }, undefined, "PUT"),
+  saveRepoSettings: (
+    repo: string,
+    settings: { autoMerge?: boolean; mergeMethod?: "squash" | "merge" | "rebase"; webhookUrl?: string | null },
+  ) => call<{ ok: true }>(`${repoPath(repo)}/settings`, settings, undefined, "PUT"),
   /** Asks a runner every evaluator question the stored pull requests have no answer for. Answers show on later simulations. */
   evaluate: (repo: string, policy: string | null) => call<{ queued: number }>(`${repoPath(repo)}/evaluate`, { policy }),
   importPulls: (repo: string, limit: number) => call<{ imported: number }>(`${repoPath(repo)}/import`, { limit }),

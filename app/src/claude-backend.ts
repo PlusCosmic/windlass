@@ -4,8 +4,10 @@ import { join } from "node:path";
 import type { JobResult } from "./evaluations.js";
 import type { ModelBackend } from "./runner.js";
 
-/** The one tool the CLI may offer the model: the one it returns its structured answer through. */
+/** The one tool the CLI may offer an evaluator: the one it returns its structured answer through. */
 const ANSWER_TOOL = "StructuredOutput";
+/** Strictly read-only repository inspection tools offered during agent code review jobs. */
+const REVIEW_TOOLS = ["Read", "Glob", "Grep"] as const;
 
 /** Says the model was never asked: signed out, rejected credentials, or the plan's usage limit is spent. */
 const UNAVAILABLE =
@@ -46,7 +48,9 @@ export function claudeBackend(options: { env?: NodeJS.ProcessEnv; query?: QueryF
     async ask(job, signal): Promise<JobResult> {
       // Loaded here, not at the top: only the runner needs the SDK, and the App's process never loads it.
       query ??= (await import("@anthropic-ai/claude-agent-sdk")).query as unknown as QueryFn;
-      cwd ??= mkdtempSync(join(tmpdir(), "windlass-runner-"));
+      const isReview = job.kind === "review";
+      const jobCwd = job.cwd ?? (cwd ??= mkdtempSync(join(tmpdir(), "windlass-runner-")));
+      const allowedTools = isReview ? new Set<string>([ANSWER_TOOL, ...REVIEW_TOOLS]) : new Set<string>([ANSWER_TOOL]);
 
       const abort = new AbortController();
       const onAbort = () => abort.abort();
@@ -59,19 +63,20 @@ export function claudeBackend(options: { env?: NodeJS.ProcessEnv; query?: QueryF
             model: job.model,
             systemPrompt: job.system,
             outputFormat: { type: "json_schema", schema: job.schema },
-            tools: [],
+            tools: isReview ? [...REVIEW_TOOLS] : [],
+            ...(isReview && { allowedTools: [...REVIEW_TOOLS, ANSWER_TOOL], permissionMode: "dontAsk" }),
             skills: [],
             settingSources: [],
             persistSession: false,
-            // One turn to answer, and room for the CLI to ask again if the answer misses the schema.
-            maxTurns: 4,
-            cwd,
+            // Evaluators answer in one turn; review agents may inspect surrounding files first.
+            maxTurns: isReview ? 25 : 4,
+            cwd: jobCwd,
             env: cliEnvironment(env),
             abortController: abort,
           },
         })) {
           if (message.type === "system" && message.subtype === "init") {
-            const extra = (message.tools ?? []).filter((tool) => tool !== ANSWER_TOOL);
+            const extra = (message.tools ?? []).filter((tool) => !allowedTools.has(tool));
             if (extra.length > 0) {
               abort.abort();
               return {

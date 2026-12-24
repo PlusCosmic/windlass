@@ -71,11 +71,12 @@ export interface DecisionRecord {
 }
 
 /** Precedence when combining contributions: the most severe wins. */
-const SEVERITY: Record<DecisionOutcome, number> = { merge: 0, escalate: 1, pending: 2, block: 3 };
+const SEVERITY: Record<DecisionOutcome, number> = { merge: 0, review: 1, escalate: 2, pending: 3, block: 4 };
 
 /**
  * Combines node contributions into one outcome. `block` beats everything;
- * `pending` beats `escalate` because a deferred gate could still turn into a block.
+ * `pending` beats `escalate` and `review` because a deferred gate could still turn into a block;
+ * human `escalate` beats agent `review`.
  */
 export function mostSevere(outcomes: readonly DecisionOutcome[]): DecisionOutcome {
   return outcomes.reduce<DecisionOutcome>((worst, o) => (SEVERITY[o] > SEVERITY[worst] ? o : worst), "merge");

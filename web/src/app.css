@@ -5,6 +5,7 @@
 
 :root {
   --wl-merge: var(--accent);
+  --wl-review: #9f7aea;
   --wl-escalate: color-mix(in oklab, var(--warning) 78%, var(--fg));
   --wl-block: var(--danger);
   --wl-pending: var(--info);
@@ -13,6 +14,9 @@
 
 .wl-tone-merge {
   --tone: var(--wl-merge);
+}
+.wl-tone-review {
+  --tone: var(--wl-review);
 }
 .wl-tone-escalate {
   --tone: var(--wl-escalate);
@@ -1047,6 +1051,9 @@ html {
 .wl-node.wl-tone-merge {
   --tone: var(--wl-merge);
 }
+.wl-node.wl-tone-review {
+  --tone: var(--wl-review);
+}
 .wl-node.wl-tone-escalate {
   --tone: var(--wl-escalate);
 }
@@ -1081,7 +1088,7 @@ html {
 .wl-node-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 6px;
   width: 100%;
   min-height: 14px;
@@ -1161,6 +1168,9 @@ html {
   letter-spacing: 0.02em;
 }
 
+.wl-tag-review {
+  color: var(--wl-review);
+}
 .wl-tag-block {
   color: var(--wl-block);
 }
@@ -1187,6 +1197,9 @@ html {
 .wl-node.wl-status-fail.wl-fail-block {
   --tone: var(--wl-block);
 }
+.wl-node.wl-status-fail.wl-fail-review {
+  --tone: var(--wl-review);
+}
 .wl-node.wl-status-not_run {
   --tone: var(--fg-soft);
 }
@@ -1212,6 +1225,9 @@ html {
 }
 .wl-node-outcome.wl-status-visited.wl-tone-merge {
   --tone: var(--wl-merge);
+}
+.wl-node-outcome.wl-status-visited.wl-tone-review {
+  --tone: var(--wl-review);
 }
 .wl-node-outcome.wl-status-visited {
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--tone) 40%, transparent);
@@ -1371,6 +1387,40 @@ html {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.45;
+}
+
+/* Agent code review rounds in PR detail */
+.wl-review-rounds {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wl-review-round {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--tone);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+}
+
+.wl-review-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.wl-review-head .wl-verdict {
+  margin-left: auto;
+}
+
+.wl-review-webhook {
+  font-size: 11px;
 }
 
 @media (max-width: 900px) {

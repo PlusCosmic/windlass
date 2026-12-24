@@ -56,7 +56,13 @@ export {
   type GateStatus,
 } from "./gates/types.js";
 export { parseIntent, type Intent, type IntentResult } from "./intent.js";
-export { parsePolicy, type LoadedPolicy, type PolicyError, type PolicyResult } from "./policy/parse.js";
+export {
+  DEFAULT_MAX_REVIEW_ROUNDS,
+  parsePolicy,
+  type LoadedPolicy,
+  type PolicyError,
+  type PolicyResult,
+} from "./policy/parse.js";
 export {
   DEFAULT_SHARED_POLICY,
   isStandalonePolicy,
@@ -65,6 +71,20 @@ export {
   type ResolvePolicySources,
 } from "./policy/resolve.js";
 export type * from "./policy/types.js";
+export { buildReviewPrompt, REVIEW_JSON_SCHEMA, REVIEW_PROMPT_VERSION } from "./review/prompt.js";
+export {
+  MAX_REVIEW_COMMENT_BODY,
+  MAX_REVIEW_COMMENTS,
+  MAX_REVIEW_SUMMARY,
+  ReviewCommentSchema,
+  ReviewVerdictSchema,
+  validateReviewVerdict,
+  type PriorReviewRound,
+  type ReviewComment,
+  type ReviewRequest,
+  type ReviewValidation,
+  type ReviewVerdict,
+} from "./review/types.js";
 export { ENGINE_VERSION } from "./version.js";
 export {
   FALLBACK_END,

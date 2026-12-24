@@ -76,6 +76,7 @@ async function main(): Promise<void> {
     policyPath: config.policyPath,
     ...(evaluations && { evaluations }),
     ...(config.mode === "app" && { baseUrl: config.baseUrl }),
+    authorWebhook: { url: config.authorWebhookUrl, secret: config.authorWebhookSecret },
   });
 
   // `import owner/name [limit]`: bring a repo's recent PRs into the store, then exit. Reads only.

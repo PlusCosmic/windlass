@@ -3,11 +3,22 @@
  * flowchart editor will render; the YAML file is parsed into it by `parsePolicy`.
  */
 
-/** Terminal outcomes a policy path can end in. */
-export type Outcome = "merge" | "escalate" | "block";
+/** Terminal outcomes a policy path can end in (`review` escalates to an agent code review loop). */
+export type Outcome = "merge" | "review" | "escalate" | "block";
 
-/** What a failed gate contributes to the decision. */
-export type FailOutcome = "escalate" | "block";
+/** What a failed gate or fallback contributes to the decision. */
+export type FailOutcome = "review" | "escalate" | "block";
+
+/** What an evaluator failure or error can contribute (evaluators can never block or merge). */
+export type EvaluatorFailOutcome = "review" | "escalate";
+
+/** Settings for the agent code review loop when a PR routes to `review`. */
+export interface ReviewConfig {
+  /** Maximum review rounds before promoting to human `escalate` (1-10, default 3). */
+  maxRounds: number;
+  /** Model to run the review agent on; the runner picks its default when absent. */
+  model?: string;
+}
 
 /** Values a policy `vars` slot can hold (scalars or string lists, e.g. path globs). */
 export type PolicyVarValue = string | number | boolean | string[];
@@ -52,6 +63,8 @@ export interface EvaluatorNode {
   minConfidence: number;
   /** Model to run the evaluator on; the runner picks a default when absent. */
   model?: string;
+  /** Overrides `defaults.onEvaluatorError` when this evaluator returns a `fail` verdict. */
+  onFail?: EvaluatorFailOutcome;
   /** Set when resolved from a shared policy + repo overlay. */
   provenance?: NodeProvenance;
 }
@@ -75,7 +88,9 @@ export interface Policy {
   defaults: {
     /** Gates run on every path, whatever the declared category. */
     always: GateNode[];
-    onEvaluatorError: "escalate";
+    onEvaluatorError: EvaluatorFailOutcome;
+    /** Optional settings for agent code review escalation (`review` outcome). */
+    review?: ReviewConfig;
   };
   /** Keyed by category name, in file order. */
   categories: Record<string, Category>;

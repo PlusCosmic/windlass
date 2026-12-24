@@ -49,7 +49,7 @@ Everything is environment variables; the server refuses to start if any is missi
 | `GITHUB_CLIENT_ID`        | the App's client ID                                                                 |
 | `GITHUB_CLIENT_SECRET`    | the App's client secret                                                             |
 
-Optional: `PORT` (8080), `WINDLASS_DATA_DIR` (`/data`), `WINDLASS_POLICY_PATH` (`.windlass/policy.yaml`), and `WINDLASS_RUNNER_TOKEN` to let a runner connect (section 5).
+Optional: `PORT` (8080), `WINDLASS_DATA_DIR` (`/data`), `WINDLASS_POLICY_PATH` (`.windlass/policy.yaml`), `WINDLASS_RUNNER_TOKEN` to let a runner connect (section 5), and `WINDLASS_AUTHOR_WEBHOOK_URL` / `WINDLASS_AUTHOR_WEBHOOK_SECRET` to wake authoring agent threads (e.g. via a T3 Code inbound webhook) when agent code review requests changes.
 
 ## 3. The compose file
 

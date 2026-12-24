@@ -48,8 +48,8 @@ interface InspectorProps {
   onRunEvaluators: () => void;
 }
 
-const FAIL_OUTCOMES = ["escalate", "block"] as const;
-const OUTCOMES = ["merge", "escalate", "block"] as const;
+const FAIL_OUTCOMES = ["review", "escalate", "block"] as const;
+const OUTCOMES = ["merge", "review", "escalate", "block"] as const;
 
 /** The id the parser will give a gate at this place in the policy. */
 function gateId(category: string | null, index: number, gate: string): string {
@@ -267,7 +267,8 @@ function GateInspector({ node, props }: { node: GateNode; props: InspectorProps 
   const info = gates.find((gate) => gate.name === node.gate);
   // As written in the file, so arguments the parser rejected can still be seen and fixed.
   const raw = readGate(source, node.ref);
-  const onFail = raw?.onFail === "escalate" || raw?.onFail === "block" ? raw.onFail : "default";
+  const onFail =
+    raw?.onFail === "review" || raw?.onFail === "escalate" || raw?.onFail === "block" ? raw.onFail : "default";
   const place = node.ref.category ?? "";
 
   return (
@@ -392,12 +393,13 @@ function RouterInspector({ props }: { props: InspectorProps }) {
 }
 
 function FallbackField({ node, apply }: { node: OutcomeNode; apply: InspectorProps["apply"] }) {
+  const value = node.outcome === "block" || node.outcome === "review" ? node.outcome : "escalate";
   return (
     <Field label={copy.inspector.router.fallback}>
       <SegmentedControl
         aria-label={copy.inspector.router.fallback}
-        value={node.outcome === "block" ? "block" : "escalate"}
-        options={FAIL_OUTCOMES.map((value) => ({ value, label: copy.outcome[value] }))}
+        value={value}
+        options={FAIL_OUTCOMES.map((v) => ({ value: v, label: copy.outcome[v] }))}
         onChange={(outcome) => apply({ type: "set_fallback", outcome })}
       />
     </Field>

@@ -229,6 +229,44 @@ export function PullDetail({ pull, trace, graph, githubRepo, onSelectNode }: Pul
         )}
       </section>
 
+      {pull.reviews && pull.reviews.length > 0 ? (
+        <section className="wl-section">
+          <h3 className="ui-eyebrow">{copy.detail.reviews.title}</h3>
+          <ol className="wl-review-rounds">
+            {pull.reviews.map((review) => (
+              <li
+                key={review.id}
+                className={cx("wl-review-round", review.verdict === "approve" ? "wl-tone-merge" : "wl-tone-review")}
+              >
+                <div className="wl-review-head">
+                  <strong>{copy.detail.reviews.round(review.round)}</strong>
+                  <span className="wl-code">{review.headSha.slice(0, 7)}</span>
+                  <span className={cx("wl-verdict", review.verdict === "approve" ? "wl-tone-merge" : "wl-tone-review")}>
+                    {copy.detail.reviews[review.verdict]}
+                  </span>
+                </div>
+                <p className="wl-step-reason">{review.summary}</p>
+                {review.comments.length > 0 ? (
+                  <ul className="wl-evidence">
+                    {review.comments.slice(0, MAX_EVIDENCE).map((item, i) => (
+                      <li key={i}>
+                        <span className="wl-code">
+                          {item.line === undefined ? item.file : `${item.file}:${item.line}`}
+                        </span>
+                        <span className="wl-evidence-detail">{item.body}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {review.webhookStatus ? (
+                  <p className="wl-muted wl-review-webhook">{copy.detail.reviews.webhook(review.webhookStatus)}</p>
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        </section>
+      ) : null}
+
       <section className="wl-section">
         <h3 className="ui-eyebrow">{copy.detail.nodes}</h3>
         <ol className="wl-steps">

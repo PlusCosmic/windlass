@@ -32,6 +32,12 @@ const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const SimulateBody = z.object({ policy: z.string().max(200_000).nullable() });
 const SaveSharedBody = z.object({ policy: z.string().min(1).max(200_000) });
 const SaveRepoBody = z.object({ policy: z.string().max(200_000).nullable() });
+const GlobalSettingsBody = z.object({ webhookUrl: z.string().max(2000).nullable().optional() });
+const RepoSettingsBody = z.object({
+  autoMerge: z.boolean().optional(),
+  mergeMethod: z.enum(["squash", "merge", "rebase"]).optional(),
+  webhookUrl: z.string().max(2000).nullable().optional(),
+});
 const ProposeBody = z.object({ policy: z.string().min(1).max(200_000) });
 const ImportBody = z.object({ limit: z.number().int().min(1).max(100).default(30) });
 
@@ -102,6 +108,14 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
       const { models, wait } = ClaimBody.parse(await c.req.json().catch(() => ({})));
       const job = await evaluations.claim(runner, models, wait * 1000);
       return job ? c.json({ job }) : c.body(null, 204);
+    });
+
+    app.get("/runner/v1/jobs/:id/archive", async (c) => {
+      const runner = runnerOf(c);
+      if (!runner) return c.json({ error: "unknown runner token" }, 401);
+      const bytes = await evaluations.archive(runner, c.req.param("id"));
+      if (!bytes) return c.json({ error: "no archive available for that job" }, 409);
+      return c.body(Buffer.from(bytes), 200, { "content-type": "application/gzip" });
     });
 
     app.post("/runner/v1/jobs/:id", bodyLimit({ maxSize: 1024 * 1024 }), async (c) => {
@@ -233,6 +247,13 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
     return c.json({ ok: true, hash });
   });
 
+  app.put("/api/settings", async (c) => {
+    const body = GlobalSettingsBody.parse(await c.req.json());
+    service.updateGlobalSettings(body);
+    log(`${c.get("login")} updated global Windlass settings`);
+    return c.json({ ok: true });
+  });
+
   app.post("/api/shared-policy/evaluate", async (c) => {
     const { policy } = SimulateBody.parse(await c.req.json());
     const { queued } = await service.evaluateShared(policy);
@@ -269,6 +290,14 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
     const { hash } = service.saveRepoPolicy(repo, policy);
     log(`${c.get("login")} saved policy override for ${repo.owner}/${repo.name} (${hash.slice(0, 10)})`);
     return c.json({ ok: true, hash });
+  });
+
+  app.put("/api/repos/:owner/:name/settings", async (c) => {
+    const repo = repoOf(c);
+    const body = RepoSettingsBody.parse(await c.req.json());
+    service.updateRepoSettings(repo, body);
+    log(`${c.get("login")} updated settings for ${repo.owner}/${repo.name}`);
+    return c.json({ ok: true });
   });
 
   app.post("/api/repos/:owner/:name/evaluate", async (c) => {

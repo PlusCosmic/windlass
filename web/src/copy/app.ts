@@ -68,6 +68,7 @@ export const copy = {
     closeSheet: "Close panel",
     outcomeShort: {
       merge: "merge",
+      review: "review",
       escalate: "escalate",
       block: "block",
       pending: "pending",
@@ -94,13 +95,14 @@ export const copy = {
 
   outcome: {
     merge: "Merge",
+    review: "Review",
     escalate: "Escalate",
     block: "Block",
     pending: "Pending",
   },
-  /** Shadow mode: a merge decision is only ever reported. */
   outcomeNoun: {
-    merge: "would merge",
+    merge: "merge",
+    review: "agent review",
     escalate: "escalate",
     block: "block",
     pending: "pending",
@@ -207,6 +209,26 @@ export const copy = {
     instructionsFileTitle: "Checked-in .windlass/instructions.md",
     instructionsFileHint: "Read from the default branch and appended automatically.",
     resetOverridesHint: "Clear all DB overrides for this repository and inherit the shared policy unchanged.",
+    reviewTitle: "Agent code review",
+    reviewMaxRounds: "Max review rounds",
+    reviewMaxRoundsHint: "If still not approved after this many rounds, escalate to a human.",
+    reviewModel: "Reviewer model",
+    reviewModelDefault: "Runner's default",
+    webhookTitle: "Authoring agent webhook (T3 Code)",
+    webhookGlobalHint: "Signed POST sent when agent review requests changes, carrying the PR's declared thread ID.",
+    webhookRepoHint: "Optional override for this repository. Leave blank to inherit the global webhook.",
+    webhookPlaceholder: "https://connect.t3.gg/...",
+    webhookSigned: "Signed with WINDLASS_AUTHOR_WEBHOOK_SECRET",
+    webhookUnsigned: "Unsigned (set WINDLASS_AUTHOR_WEBHOOK_SECRET to sign)",
+    webhookSave: "Save webhook",
+    webhookSaved: "Webhook updated",
+    automationTitle: "Auto-merge",
+    automationHint: "Off by default (shadow mode). When on, PRs reaching Merge are merged via GitHub.",
+    automationShadow: "Shadow mode",
+    automationAutoMerge: "Auto-merge",
+    mergeMethod: "Merge method",
+    mergeMethods: { squash: "Squash", merge: "Merge", rebase: "Rebase" },
+    settingsSaved: "Repository settings saved",
   },
 
   inherited: {
@@ -376,6 +398,13 @@ export const copy = {
       modelDefault: "runner's default",
     },
     more: (count: number) => `…and ${count} more`,
+    reviews: {
+      title: "Agent code review",
+      round: (round: number) => `Round ${round}`,
+      approve: "Approved",
+      request_changes: "Changes requested",
+      webhook: (status: string) => `T3 webhook: ${status}`,
+    },
   },
 
   yaml: {

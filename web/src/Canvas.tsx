@@ -137,7 +137,7 @@ const PolicyNode = memo(function PolicyNode({ data }: NodeProps<PolicyCanvasNode
       eyebrow = copy.canvas.evaluator;
       title = node.evaluator;
       detail = copy.canvas.evaluatorDetail(formatConfidence(node.minConfidence));
-      tag = { text: copy.canvas.evaluatorFail, tone: "escalate" };
+      tag = { text: copy.canvas.onFail(node.onFail), tone: node.onFail };
       break;
     case "outcome":
       title = copy.outcome[node.outcome];

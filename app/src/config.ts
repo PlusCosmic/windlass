@@ -22,6 +22,10 @@ interface CommonConfig {
    * evaluators then escalate. It only lets its holder take evaluation jobs and answer them.
    */
   runnerToken: string | null;
+  /** Optional default outbound webhook URL (e.g. T3 Code inbound webhook) for agent review loops. */
+  authorWebhookUrl: string | null;
+  /** Optional HMAC signing secret for outbound author webhooks (`x-windlass-signature-256`). */
+  authorWebhookSecret: string | null;
 }
 
 /**
@@ -68,6 +72,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     webDir: resolve(env.WINDLASS_WEB_DIR ?? "web/dist"),
     policyPath: env.WINDLASS_POLICY_PATH || ".windlass/policy.yaml",
     runnerToken: readRunnerToken(env),
+    authorWebhookUrl: env.WINDLASS_AUTHOR_WEBHOOK_URL?.trim() || null,
+    authorWebhookSecret: env.WINDLASS_AUTHOR_WEBHOOK_SECRET?.trim() || null,
   };
 
   if (env.WINDLASS_DEV === "1") {
@@ -138,6 +144,7 @@ export function loadRunnerConfig(env: NodeJS.ProcessEnv = process.env): RunnerCo
     "GITHUB_WEBHOOK_SECRET",
     "GITHUB_CLIENT_SECRET",
     "WINDLASS_SESSION_SECRET",
+    "WINDLASS_AUTHOR_WEBHOOK_SECRET",
   ].filter((name) => env[name]);
   if (leaked.length > 0) throw new Error(`the runner must not be given ${leaked.join(", ")}`);
 

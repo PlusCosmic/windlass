@@ -157,10 +157,11 @@ export async function decide(input: PullRequestInput, options: DecideOptions): P
     record.path.push(node.id);
     const evaluation = await runEvaluator(node, facts, intent, options, policy.instructions);
     record.evaluators.push(evaluation);
-    contribute(
-      evaluation.status === "pass" ? "merge" : policy.defaults.onEvaluatorError,
-      `${node.id}: ${evaluation.reason}`,
-    );
+    const onMiss =
+      evaluation.status === "fail"
+        ? (node.onFail ?? policy.defaults.onEvaluatorError)
+        : policy.defaults.onEvaluatorError;
+    contribute(evaluation.status === "pass" ? "merge" : onMiss, `${node.id}: ${evaluation.reason}`);
   }
 
   record.path.push(`outcome:${category.outcome}`);
