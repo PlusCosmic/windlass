@@ -18,6 +18,7 @@ export const DEFAULT_INSTRUCTIONS_PATH = ".windlass/instructions.md";
 /** Labels per outcome. In shadow mode a merge is only labelled, never performed. */
 export const OUTCOME_LABELS = {
   merge: `${LABEL_PREFIX}would-merge`,
+  review: `${LABEL_PREFIX}agent-review`,
   escalate: `${LABEL_PREFIX}escalate`,
   block: `${LABEL_PREFIX}block`,
 } as const;
@@ -126,22 +127,34 @@ export async function evaluatePullRequest(
   }
 
   const decision = await decideSnapshot(snapshot, config);
+  const status = await reportPullRequestDecision(github, number, pr.headSha, decision);
+  return { status, number, decision, snapshot };
+}
 
+/** Posts or updates the Windlass comment and outcome label for a decided (or pending) PR. */
+export async function reportPullRequestDecision(
+  github: GitHubPort,
+  number: number,
+  headSha: string,
+  decision: DecisionRecord,
+  options: { merged?: boolean } = {},
+): Promise<"decided" | "pending"> {
   const existing = await github.findComment(number);
   if (decision.outcome === "pending") {
     await setOutcomeLabel(github, number, null);
     const previousSha = existing ? commentSha(existing.body) : null;
-    if (existing && previousSha !== pr.headSha) {
-      await github.updateComment(existing.id, renderWaiting(pr.headSha, previousSha));
+    if (existing && previousSha !== headSha) {
+      await github.updateComment(existing.id, renderWaiting(headSha, previousSha));
     }
-    return { status: "pending", number, decision, snapshot };
+    return "pending";
   }
 
-  const body = renderComment(decision);
+  const body = renderComment(decision, options);
   if (existing) await github.updateComment(existing.id, body);
   else await github.createComment(number, body);
-  await setOutcomeLabel(github, number, OUTCOME_LABELS[decision.outcome]);
-  return { status: "decided", number, decision, snapshot };
+  const label = options.merged ? null : OUTCOME_LABELS[decision.outcome];
+  await setOutcomeLabel(github, number, label);
+  return "decided";
 }
 
 /** Leaves exactly one Windlass outcome label on the PR (or none). */

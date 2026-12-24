@@ -197,11 +197,12 @@ describe("edit helpers for vars and instructions", () => {
     expect(readPolicyMeta(yaml)).toEqual({
       vars: { test_paths: ["tests/**", "e2e/**"] },
       instructions: "Line one\nLine two",
+      review: null,
     });
 
     yaml = applyEdit(yaml, { type: "set_var", name: "test_paths", value: null });
     yaml = applyEdit(yaml, { type: "set_instructions", text: null });
     expect(yaml).toBe("");
-    expect(readPolicyMeta(yaml)).toEqual({ vars: {}, instructions: "" });
+    expect(readPolicyMeta(yaml)).toEqual({ vars: {}, instructions: "", review: null });
   });
 });

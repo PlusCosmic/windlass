@@ -1,11 +1,13 @@
-import { Button, Field, Input, Notice, SegmentedControl, Textarea } from "@pluscosmic/ui";
+import { Button, Field, Input, Notice, SegmentedControl, Select, Textarea } from "@pluscosmic/ui";
 import { useEffect, useMemo, useState } from "react";
 import { readPolicyMeta, type PolicyEdit } from "../../src/policy/edit";
 import type { PolicyVarValue } from "../../src/policy/types";
+import type { RepoSettingsInfo, RunnerStatus } from "./api";
 import { copy } from "./copy/app";
 
 const text = copy.config;
 const VAR_NAME = /^[a-z][a-z0-9_]*$/;
+const MERGE_METHODS = ["squash", "merge", "rebase"] as const;
 
 interface ConfigPaneProps {
   isShared: boolean;
@@ -14,8 +16,18 @@ interface ConfigPaneProps {
   sharedSource: string | null;
   repoInstructionsFile: string | null;
   hasSavedOverride: boolean;
+  runner: RunnerStatus;
+  repoSettings: RepoSettingsInfo | null;
+  globalWebhookUrl: string | null;
+  hasWebhookSecret: boolean;
   busy: boolean;
   apply: (edit: PolicyEdit) => boolean;
+  onSaveGlobalSettings: (settings: { webhookUrl?: string | null }) => Promise<void>;
+  onSaveRepoSettings: (settings: {
+    autoMerge?: boolean;
+    mergeMethod?: "squash" | "merge" | "rebase";
+    webhookUrl?: string | null;
+  }) => Promise<void>;
   onOpenShared: () => void;
   onResetOverrides: () => void;
 }
@@ -118,8 +130,14 @@ export function ConfigPane({
   sharedSource,
   repoInstructionsFile,
   hasSavedOverride,
+  runner,
+  repoSettings,
+  globalWebhookUrl,
+  hasWebhookSecret,
   busy,
   apply,
+  onSaveGlobalSettings,
+  onSaveRepoSettings,
   onOpenShared,
   onResetOverrides,
 }: ConfigPaneProps) {
@@ -131,8 +149,24 @@ export function ConfigPane({
     setInstructions((current) => (current.trim() === localMeta.instructions ? current : localMeta.instructions));
   }, [localMeta.instructions]);
 
+  const savedWebhook = isShared ? (globalWebhookUrl ?? "") : (repoSettings?.webhookUrl ?? "");
+  const [webhookInput, setWebhookInput] = useState(savedWebhook);
+  useEffect(() => {
+    setWebhookInput(savedWebhook);
+  }, [savedWebhook]);
+  const [savingSettings, setSavingSettings] = useState(false);
+
   const [newName, setNewName] = useState("");
   const [newKind, setNewKind] = useState<"list" | "text">("list");
+
+  const effectiveReview = localMeta.review ?? sharedMeta.review ?? { maxRounds: 3, model: null };
+  const reviewModels = [
+    { value: "", label: text.reviewModelDefault },
+    ...runner.models.map((m) => ({ value: m, label: m })),
+    ...(effectiveReview.model && !runner.models.includes(effectiveReview.model)
+      ? [{ value: effectiveReview.model, label: effectiveReview.model }]
+      : []),
+  ];
 
   const varKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -174,6 +208,98 @@ export function ConfigPane({
           ) : null}
         </div>
       ) : null}
+
+      {!isShared && repoSettings ? (
+        <section className="wl-section">
+          <h3 className="ui-eyebrow">{text.automationTitle}</h3>
+          <Field label={text.automationTitle} hint={text.automationHint}>
+            <SegmentedControl
+              aria-label={text.automationTitle}
+              value={repoSettings.autoMerge ? "auto" : "shadow"}
+              options={[
+                { value: "shadow", label: text.automationShadow },
+                { value: "auto", label: text.automationAutoMerge },
+              ]}
+              onChange={(mode) => {
+                setSavingSettings(true);
+                void onSaveRepoSettings({ autoMerge: mode === "auto" }).finally(() => setSavingSettings(false));
+              }}
+            />
+          </Field>
+          {repoSettings.autoMerge ? (
+            <Field label={text.mergeMethod}>
+              <SegmentedControl
+                aria-label={text.mergeMethod}
+                value={repoSettings.mergeMethod}
+                options={MERGE_METHODS.map((m) => ({ value: m, label: text.mergeMethods[m] }))}
+                onChange={(mergeMethod) => {
+                  setSavingSettings(true);
+                  void onSaveRepoSettings({ mergeMethod }).finally(() => setSavingSettings(false));
+                }}
+              />
+            </Field>
+          ) : null}
+        </section>
+      ) : null}
+
+      {isShared ? (
+        <section className="wl-section">
+          <h3 className="ui-eyebrow">{text.reviewTitle}</h3>
+          <Field label={text.reviewMaxRounds} hint={text.reviewMaxRoundsHint}>
+            <Input
+              type="number"
+              min={1}
+              max={10}
+              className="wl-code"
+              value={String(effectiveReview.maxRounds)}
+              onChange={(event) => {
+                const parsed = Number(event.target.value);
+                if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 10) {
+                  apply({ type: "set_review", maxRounds: parsed });
+                }
+              }}
+            />
+          </Field>
+          <Field label={text.reviewModel}>
+            <Select
+              aria-label={text.reviewModel}
+              value={effectiveReview.model ?? ""}
+              options={reviewModels}
+              onValueChange={(value) => apply({ type: "set_review", model: value === "" ? null : value })}
+            />
+          </Field>
+        </section>
+      ) : null}
+
+      <form
+        className="wl-section"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSavingSettings(true);
+          const nextUrl = webhookInput.trim() || null;
+          const run = isShared
+            ? onSaveGlobalSettings({ webhookUrl: nextUrl })
+            : onSaveRepoSettings({ webhookUrl: nextUrl });
+          void run.finally(() => setSavingSettings(false));
+        }}
+      >
+        <h3 className="ui-eyebrow">{text.webhookTitle}</h3>
+        <Field label={text.webhookTitle} hint={isShared ? text.webhookGlobalHint : text.webhookRepoHint}>
+          <Input
+            className="wl-code"
+            value={webhookInput}
+            placeholder={!isShared && globalWebhookUrl ? globalWebhookUrl : text.webhookPlaceholder}
+            spellCheck={false}
+            onChange={(event) => setWebhookInput(event.target.value)}
+          />
+        </Field>
+        <p className="wl-muted">{hasWebhookSecret ? text.webhookSigned : text.webhookUnsigned}</p>
+        <div>
+          <Button type="submit" size="sm" disabled={savingSettings || webhookInput.trim() === savedWebhook}>
+            {text.webhookSave}
+          </Button>
+        </div>
+      </form>
 
       <section className="wl-section">
         <h3 className="ui-eyebrow">{text.varsTitle}</h3>

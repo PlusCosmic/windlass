@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
+  collectFacts,
   decide,
+  DEFAULT_MAX_REVIEW_ROUNDS,
   defaultGateRegistry,
   evaluatorPresets,
   isStandalonePolicy,
@@ -18,14 +20,16 @@ import {
   type PolicyResult,
 } from "../../src/index.js";
 import {
+  decideSnapshot,
   DEFAULT_INSTRUCTIONS_PATH,
-  evaluatePullRequest,
+  reportPullRequestDecision,
   snapshotPullRequest,
   type Snapshot,
 } from "../../github/run.js";
+import { dispatchAuthorWebhook, isAllowedWebhookUrl } from "./author-webhook.js";
 import type { Evaluations, EvaluatorStatus } from "./evaluations.js";
-import { checkFor, type AppGitHubPort } from "./port.js";
-import type { PullState, Repo, Store, StoredPull } from "./store.js";
+import { checkFor, type AppGitHubPort, type MergeMethod } from "./port.js";
+import type { PullState, Repo, Store, StoredPull, StoredReview } from "./store.js";
 
 /** Reaches GitHub for a repo. `write` is false in dev mode, where Windlass only ever reads. */
 export interface GitHubAccess {
@@ -43,6 +47,12 @@ export interface ServiceOptions {
   evaluations?: Evaluations;
   /** How long judging a live PR waits for a runner's answer. */
   evaluatorTimeoutMs?: number;
+  /** Outbound webhook configuration for waking authoring agents (e.g. T3 Code) after review changes requested. */
+  authorWebhook?: {
+    url: string | null;
+    secret: string | null;
+    fetch?: typeof fetch;
+  };
   now?: () => Date;
 }
 
@@ -57,7 +67,7 @@ export interface EvaluatorCatalog {
 export interface GateInfo {
   name: string;
   description: string;
-  defaultOnFail: "escalate" | "block";
+  defaultOnFail: "review" | "escalate" | "block";
   /** JSON Schema of the gate's arguments. */
   args: unknown;
 }
@@ -74,6 +84,14 @@ export interface SimulatedPull {
   current: DecisionRecord;
   /** Decided under the draft; equal to `current` when no draft was given. */
   draft: DecisionRecord;
+  /** Agent code review rounds recorded for this PR, oldest first. */
+  reviews?: StoredReview[];
+}
+
+export interface RepoSettingsInfo {
+  autoMerge: boolean;
+  mergeMethod: MergeMethod;
+  webhookUrl: string | null;
 }
 
 export interface Simulation {
@@ -91,6 +109,12 @@ export interface Simulation {
   sharedSource?: string | null;
   /** Trusted `.windlass/instructions.md` read from the repo's default branch, if present. */
   repoInstructionsFile?: string | null;
+  /** Repo-level automation settings (auto-merge, webhook override), present on single-repo simulations. */
+  repoSettings?: RepoSettingsInfo;
+  /** Global default outbound author webhook URL (from DB or env). */
+  globalWebhookUrl?: string | null;
+  /** True when `WINDLASS_AUTHOR_WEBHOOK_SECRET` is configured for signing outbound webhooks. */
+  hasWebhookSecret?: boolean;
 }
 
 /** A runner works through its jobs one at a time, so a live PR may wait behind a replay. */
@@ -144,31 +168,280 @@ export class Service {
   }
 
   /**
-   * Judges a PR after a webhook and reports it on GitHub: the comment and label
-   * (as the Action does) and a check run. Shadow mode only: it never merges.
+   * Judges a PR after a webhook, runs the agent code review loop when routed to `review`,
+   * auto-merges if opted in on `merge`, and reports the comment, label and check run.
    */
   async judge(repo: Repo, number: number): Promise<DecisionRecord | null> {
     const access = await this.github.forRepo(repo);
     if (!access?.write) throw new ServiceError(409, `Windlass can't report on ${repo.owner}/${repo.name}`);
 
     const sharedPolicy = this.store.getSharedPolicy();
-    const result = await evaluatePullRequest(access.port, number, {
+    const runConfig = {
       ...this.config,
       ...(sharedPolicy !== null && { sharedPolicy }),
       ...(repo.overrideSource !== null && { repoOverride: repo.overrideSource }),
       ...(this.evaluations && { evaluators: this.evaluations.runner("wait", repo.installationId) }),
       evaluatorTimeoutMs: this.options.evaluatorTimeoutMs ?? DEFAULT_EVALUATOR_TIMEOUT_MS,
-    });
-    if (result.status === "skipped") return null;
+    };
 
-    const { snapshot, decision } = result;
+    const snapshot = await snapshotPullRequest(access.port, number, runConfig);
+    const { pr } = snapshot;
+    if (pr.state !== "open" || pr.draft) return null;
+
+    const current = await access.port.getPullRequest(number);
+    if (current.headSha !== pr.headSha) return null;
+
     if (snapshot.repoInstructions !== undefined) {
       this.store.setInstructionsSource(repo.id, snapshot.repoInstructions);
     }
+
+    const decision = await decideSnapshot(snapshot, runConfig);
+
+    if (decision.outcome === "review") {
+      const refreshedRepo = this.store.getRepo(repo.owner, repo.name) ?? repo;
+      await this.handleAgentReview(refreshedRepo, access.port, snapshot, decision);
+    }
+
+    let merged = false;
+    if (decision.outcome === "merge" && repo.autoMerge) {
+      try {
+        await access.port.mergePullRequest(number, pr.headSha, repo.mergeMethod);
+        merged = true;
+        pr.merged = true;
+        pr.state = "closed";
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        decision.reasons.push(`auto-merge failed: ${reason}`);
+      }
+    }
+
+    await reportPullRequestDecision(access.port, number, pr.headSha, decision, { merged });
     this.remember(repo, snapshot, decision);
     this.store.logDecision(repo.id, number, decision);
-    await access.port.reportCheck(snapshot.pr.headSha, checkFor(decision, this.pullUrl(repo, number)));
+    await access.port.reportCheck(
+      pr.headSha,
+      checkFor(decision, this.pullUrl(repo, number), { autoMerge: repo.autoMerge, merged }),
+    );
     return decision;
+  }
+
+  /**
+   * Executes one round of the agent code review loop when a PR's policy outcome is `review`.
+   * Mutates `decision` in place:
+   * - `approve` upgrades to `merge`
+   * - `request_changes` posts a GitHub PR Review and wakes the authoring agent via signed webhook
+   * - exceeding `maxRounds` or any runner/model error fails closed to human `escalate`
+   */
+  private async handleAgentReview(
+    repo: Repo,
+    port: AppGitHubPort,
+    snapshot: Snapshot,
+    decision: DecisionRecord,
+  ): Promise<void> {
+    const resolved = this.resolveForRepo(repo);
+    const reviewConfig = resolved.ok ? resolved.policy.defaults.review : undefined;
+    const maxRounds = reviewConfig?.maxRounds ?? DEFAULT_MAX_REVIEW_ROUNDS;
+    const priorRounds = this.store.listReviews(repo.id, snapshot.pr.number);
+
+    const promoteEscalate = (reason: string) => {
+      decision.outcome = "escalate";
+      decision.reasons.push(reason);
+      decision.path.push("review:escalate");
+    };
+    const promoteMerge = () => {
+      decision.outcome = "merge";
+      decision.reasons = [];
+      decision.path.push("review:approve");
+    };
+
+    const existing = priorRounds.find((r) => r.headSha === snapshot.pr.headSha);
+    if (existing) {
+      if (existing.verdict === "approve") {
+        promoteMerge();
+      } else if (existing.round >= maxRounds) {
+        promoteEscalate(`agent code review did not approve within ${maxRounds} round(s)`);
+      }
+      return;
+    }
+
+    const round = priorRounds.length + 1;
+    if (round > maxRounds) {
+      promoteEscalate(`agent code review reached the limit of ${maxRounds} round(s)`);
+      return;
+    }
+    if (!this.evaluations) {
+      promoteEscalate("no review runner is configured");
+      return;
+    }
+
+    let facts;
+    try {
+      facts = collectFacts(snapshot.input);
+    } catch (error) {
+      promoteEscalate(`could not read diff for review: ${error instanceof Error ? error.message : error}`);
+      return;
+    }
+
+    let result;
+    try {
+      result = await this.evaluations.requestReview(
+        {
+          headSha: snapshot.pr.headSha,
+          diff: facts.diff,
+          intent: decision.intent,
+          ...(resolved.ok && resolved.policy.instructions && { instructions: resolved.policy.instructions }),
+          ...(reviewConfig?.model && { model: reviewConfig.model }),
+          round,
+          maxRounds,
+          priorRounds: priorRounds.map((r) => ({
+            round: r.round,
+            headSha: r.headSha,
+            verdict: r.verdict,
+            summary: r.summary,
+            comments: r.comments,
+          })),
+          facts: {
+            files: facts.files.map(({ path, previousPath, status, additions, deletions }) => ({
+              path,
+              ...(previousPath !== undefined && { previousPath }),
+              status,
+              additions,
+              deletions,
+            })),
+            stats: facts.stats,
+          },
+        },
+        repo.installationId,
+        () => port.downloadTarball(snapshot.pr.headSha),
+      );
+    } catch (error) {
+      promoteEscalate(`agent code review failed: ${error instanceof Error ? error.message : error}`);
+      return;
+    }
+
+    const { model, verdict } = result;
+    const reviewBody = [`### Windlass Agent Code Review (Round ${round}/${maxRounds})`, "", verdict.summary].join("\n");
+
+    await port.submitReview(snapshot.pr.number, {
+      commitId: snapshot.pr.headSha,
+      event: verdict.verdict === "approve" ? "APPROVE" : "REQUEST_CHANGES",
+      body: reviewBody,
+      comments: verdict.comments.map((c) => ({
+        path: c.file,
+        ...(c.line !== undefined && { line: c.line }),
+        body: c.body,
+      })),
+    });
+
+    if (verdict.verdict === "approve") {
+      this.store.saveReview({
+        repoId: repo.id,
+        number: snapshot.pr.number,
+        round,
+        headSha: snapshot.pr.headSha,
+        verdict: "approve",
+        model,
+        summary: verdict.summary,
+        comments: verdict.comments,
+        webhookStatus: null,
+        createdAt: this.now().toISOString(),
+      });
+      promoteMerge();
+      return;
+    }
+
+    if (round >= maxRounds) {
+      this.store.saveReview({
+        repoId: repo.id,
+        number: snapshot.pr.number,
+        round,
+        headSha: snapshot.pr.headSha,
+        verdict: "request_changes",
+        model,
+        summary: verdict.summary,
+        comments: verdict.comments,
+        webhookStatus: "cap_reached",
+        createdAt: this.now().toISOString(),
+      });
+      promoteEscalate(`agent code review still requested changes after ${maxRounds} round(s)`);
+      return;
+    }
+
+    const webhookUrl = repo.webhookUrl ?? this.globalWebhookUrl();
+    let webhookStatus = "not_configured";
+    if (webhookUrl) {
+      const slug = `${repo.owner}/${repo.name}`;
+      const deliveryId = createHash("sha256")
+        .update(`${slug}#${snapshot.pr.number}@${snapshot.pr.headSha}:r${round}`)
+        .digest("hex")
+        .slice(0, 24);
+      const dispatch = await dispatchAuthorWebhook({
+        url: webhookUrl,
+        secret: this.options.authorWebhook?.secret ?? null,
+        fetch: this.options.authorWebhook?.fetch,
+        payload: {
+          event: "review.changes_requested",
+          deliveryId,
+          repo: slug,
+          pullNumber: snapshot.pr.number,
+          pullUrl: `https://github.com/${slug}/pull/${snapshot.pr.number}`,
+          headSha: snapshot.pr.headSha,
+          baseRef: snapshot.pr.baseRef,
+          threadId: decision.intent?.thread ?? null,
+          round,
+          maxRounds,
+          review: { summary: verdict.summary, comments: verdict.comments },
+        },
+      });
+      webhookStatus = dispatch.detail;
+    }
+
+    this.store.saveReview({
+      repoId: repo.id,
+      number: snapshot.pr.number,
+      round,
+      headSha: snapshot.pr.headSha,
+      verdict: "request_changes",
+      model,
+      summary: verdict.summary,
+      comments: verdict.comments,
+      webhookStatus,
+      createdAt: this.now().toISOString(),
+    });
+    decision.reasons.push(`agent code review round ${round}/${maxRounds} requested changes`);
+  }
+
+  /** Effective global outbound author webhook URL (DB setting overrides env default). */
+  globalWebhookUrl(): string | null {
+    return this.store.getSetting("webhook_url") ?? this.options.authorWebhook?.url ?? null;
+  }
+
+  updateGlobalSettings(settings: { webhookUrl?: string | null }): void {
+    if (settings.webhookUrl !== undefined) {
+      const trimmed = settings.webhookUrl?.trim() || null;
+      if (trimmed !== null && !isAllowedWebhookUrl(trimmed)) {
+        throw new ServiceError(400, "webhook URL must be an https URL (or localhost for dev)");
+      }
+      this.store.setSetting("webhook_url", trimmed, this.now().toISOString());
+    }
+  }
+
+  updateRepoSettings(
+    repo: Repo,
+    settings: { autoMerge?: boolean; mergeMethod?: MergeMethod; webhookUrl?: string | null },
+  ): void {
+    let webhookUrl = settings.webhookUrl;
+    if (webhookUrl !== undefined) {
+      webhookUrl = webhookUrl?.trim() || null;
+      if (webhookUrl !== null && !isAllowedWebhookUrl(webhookUrl)) {
+        throw new ServiceError(400, "webhook URL must be an https URL (or localhost for dev)");
+      }
+    }
+    this.store.setRepoSettings(repo.id, {
+      ...(settings.autoMerge !== undefined && { autoMerge: settings.autoMerge }),
+      ...(settings.mergeMethod !== undefined && { mergeMethod: settings.mergeMethod }),
+      ...(webhookUrl !== undefined && { webhookUrl }),
+    });
   }
 
   /** Brings a repo's recent PRs and current policy into the store so they can be replayed. Reads only. */
@@ -257,6 +530,7 @@ export class Service {
       const slug = `${repo.owner}/${repo.name}`;
       for (const pull of this.store.listPulls(repo.id)) {
         const current = await decide(pull.input, { ...options, policy: currentPolicy });
+        const reviews = this.store.listReviews(repo.id, pull.number);
         pulls.push({
           repo: slug,
           number: pull.number,
@@ -266,6 +540,7 @@ export class Service {
           headSha: pull.headSha,
           current,
           draft: nextPolicy === currentPolicy ? current : await decide(pull.input, { ...options, policy: nextPolicy }),
+          ...(reviews.length > 0 && { reviews }),
         });
       }
     }
@@ -282,6 +557,8 @@ export class Service {
       evaluators: this.evaluations?.status(null) ?? { online: false, models: [], queued: 0 },
       inheriting: false,
       sharedSource: currentShared,
+      globalWebhookUrl: this.globalWebhookUrl(),
+      hasWebhookSecret: Boolean(this.options.authorWebhook?.secret),
     };
   }
 
@@ -329,6 +606,7 @@ export class Service {
     const pulls: SimulatedPull[] = [];
     for (const pull of this.store.listPulls(repo.id)) {
       const current = await decide(pull.input, { ...options, policy: currentPolicy });
+      const reviews = this.store.listReviews(repo.id, pull.number);
       pulls.push({
         number: pull.number,
         title: pull.title,
@@ -337,6 +615,7 @@ export class Service {
         headSha: pull.headSha,
         current,
         draft: draftPolicy === currentPolicy ? current : await decide(pull.input, { ...options, policy: draftPolicy }),
+        ...(reviews.length > 0 && { reviews }),
       });
     }
 
@@ -354,6 +633,13 @@ export class Service {
       inheriting,
       sharedSource: shared,
       repoInstructionsFile: repo.instructionsSource,
+      repoSettings: {
+        autoMerge: repo.autoMerge,
+        mergeMethod: repo.mergeMethod,
+        webhookUrl: repo.webhookUrl,
+      },
+      globalWebhookUrl: this.globalWebhookUrl(),
+      hasWebhookSecret: Boolean(this.options.authorWebhook?.secret),
     };
   }
 

@@ -9,6 +9,7 @@ Windlass is a policy engine that decides, for each agent-authored pull request, 
   - `facts/` turns a `PullRequestInput` (base/head SHA, PR body, unified diff, CI checks) into `Facts`. `facts/diff.ts` is the unified diff parser.
   - `gates/` holds deterministic checks. Each gate is a `defineGate({...})` with a zod `args` schema and a `defaultOnFail`; register built-ins in `gates/registry.ts`.
   - `evaluators/` is the LLM evaluator contract and everything about a question that isn't a model call: `types.ts` (`EvaluatorRunner`, `VerdictSchema`), `question.ts` (the `{{flag}}`/`{{issue}}` placeholders), `presets.ts` (built-in questions) and `prompt.ts` (the prompt and the verdict's JSON Schema). The engine never calls a model; a runner does.
+  - `review/` is the agent code review contract (`types.ts`, `prompt.ts`) for PRs routed to `review`: structured `approve` / `request_changes` verdicts with inline file/line comments.
   - `engine.ts` (`decide`) walks the policy and returns a `DecisionRecord` (`decision.ts`).
   - `harness.ts` (`@pluscosmic/windlass/harness`) runs fixtures from disk.
   - `graph.ts` draws a policy as a flowchart (`policyToGraph`) and lays a decision over it (`traceDecision`). It is a view of the walk `decide` does, not a second policy format.
@@ -26,7 +27,7 @@ Windlass is a policy engine that decides, for each agent-authored pull request, 
 These come from the brief and are what the tests protect; don't loosen them without updating the brief.
 
 - Fail closed. Anything unexpected (invalid policy, unparseable diff, missing or malformed `windlass` block, gate error, evaluator error/timeout/malformed output/low confidence) escalates. `decide` never throws for bad input.
-- Gate failures contribute the gate's `on_fail` (defaults: `no_new_skips` blocks; `paths_only` and `ci_green` escalate). Outcomes combine by severity: `block` > `pending` > `escalate` > `merge`.
+- Gate failures contribute the gate's `on_fail` (defaults: `no_new_skips` blocks; `paths_only` and `ci_green` escalate). Outcomes combine by severity: `block` > `pending` > `escalate` > `review` > `merge`.
 - `pending` means "decide later" (CI still running); it isn't a terminal outcome.
 - Evaluators run only while the PR is still on the merge path, and can only push it to escalate.
 - Evaluators get the diff, structured intent and gate-computed facts. Never pass them the PR body, commit messages or code review text.

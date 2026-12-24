@@ -34,8 +34,17 @@ export type PolicyResult =
 export const MAX_INSTRUCTIONS_LENGTH = 16_000;
 
 export const NAME = /^[a-z][a-z0-9_]*$/;
-export const FailOutcomeSchema = z.enum(["escalate", "block"]);
-export const OutcomeSchema = z.enum(["merge", "escalate", "block"]);
+export const FailOutcomeSchema = z.enum(["review", "escalate", "block"]);
+export const OutcomeSchema = z.enum(["merge", "review", "escalate", "block"]);
+export const EvaluatorFailOutcomeSchema = z.enum(["review", "escalate"], {
+  error: "must be `escalate` or `review`",
+});
+
+export const DEFAULT_MAX_REVIEW_ROUNDS = 3;
+export const RawReviewConfig = z.strictObject({
+  max_rounds: z.number().int().min(1).max(10).default(DEFAULT_MAX_REVIEW_ROUNDS),
+  model: z.string().min(1).optional(),
+});
 
 export const PolicyVarValueSchema = z.union([z.string(), z.number(), z.boolean(), z.array(z.string())]);
 export const PolicyVarsSchema = z.record(
@@ -51,6 +60,7 @@ export const RawEvaluator = z.strictObject({
   question: z.string().trim().min(1).max(MAX_QUESTION_LENGTH).optional(),
   min_confidence: z.number().min(0).max(1),
   model: z.string().min(1).optional(),
+  on_fail: EvaluatorFailOutcomeSchema.optional(),
 });
 
 export const RawCategory = z.strictObject({
@@ -66,7 +76,8 @@ export const RawPolicy = z.strictObject({
   defaults: z
     .strictObject({
       always: z.array(RawGate).default([]),
-      on_evaluator_error: z.literal("escalate", { error: "must be `escalate`" }).default("escalate"),
+      on_evaluator_error: EvaluatorFailOutcomeSchema.default("escalate"),
+      review: RawReviewConfig.optional(),
     })
     .default({ always: [], on_evaluator_error: "escalate" }),
   categories: z.record(z.string().regex(NAME, "must be a snake_case category name"), RawCategory),
@@ -176,11 +187,22 @@ export function normalizeRawPolicy(
     categories[name] = resolved;
   }
 
+  const review = data.defaults.review
+    ? {
+        maxRounds: data.defaults.review.max_rounds,
+        ...(data.defaults.review.model !== undefined && { model: data.defaults.review.model }),
+      }
+    : undefined;
+
   const policy: Policy = {
     version: data.policy,
     ...(data.vars !== undefined && { vars: data.vars }),
     ...(data.instructions !== undefined && { instructions: data.instructions }),
-    defaults: { always, onEvaluatorError: data.defaults.on_evaluator_error },
+    defaults: {
+      always,
+      onEvaluatorError: data.defaults.on_evaluator_error,
+      ...(review !== undefined && { review }),
+    },
     categories,
     fallback: data.fallback,
     ...(provenance && { fallbackProvenance: provenance.fallback }),
@@ -304,6 +326,7 @@ function normalizeEvaluator(
     minConfidence: entry.min_confidence,
   };
   if (entry.model !== undefined) node.model = entry.model;
+  if (entry.on_fail !== undefined) node.onFail = entry.on_fail;
   if (provenance !== undefined) node.provenance = provenance;
   return node;
 }
@@ -386,7 +409,7 @@ function normalizeGate(
   if (onFail !== undefined) {
     const parsedOnFail = FailOutcomeSchema.safeParse(onFail);
     if (parsedOnFail.success) node.onFail = parsedOnFail.data as FailOutcome;
-    else errors.push({ path: `${path}.on_fail`, message: "must be `escalate` or `block`" });
+    else errors.push({ path: `${path}.on_fail`, message: "must be `review`, `escalate` or `block`" });
   }
   return node;
 }

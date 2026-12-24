@@ -7,8 +7,9 @@ export const COMMENT_MARKER = "<!-- windlass:decision";
 const MAX_COMMENT_LENGTH = 60_000;
 const MAX_EVIDENCE_PER_NODE = 10;
 
-const HEADLINES: Record<"merge" | "escalate" | "block", string> = {
+const HEADLINES: Record<"merge" | "review" | "escalate" | "block", string> = {
   merge: "🟢 Would merge (shadow mode: nothing was merged)",
+  review: "🟣 Escalated for agent code review",
   escalate: "🟡 Escalated for human review",
   block: "🔴 Blocked",
 };
@@ -34,12 +35,14 @@ export function commentSha(body: string): string | null {
  * attacker-controlled text (file names, code), so everything dynamic is escaped
  * to stop it injecting HTML, links or @mentions.
  */
-export function renderComment(decision: DecisionRecord): string {
+export function renderComment(decision: DecisionRecord, options: { merged?: boolean } = {}): string {
   if (decision.outcome === "pending") throw new Error("pending decisions are not rendered");
+
+  const headline = decision.outcome === "merge" && options.merged ? "🟢 Auto-merged" : HEADLINES[decision.outcome];
 
   const lines: string[] = [
     `${COMMENT_MARKER} sha=${decision.headSha} -->`,
-    `### Windlass: ${HEADLINES[decision.outcome]}`,
+    `### Windlass: ${headline}`,
     "",
     [
       // The declared category, even when the walk stopped before resolving it (e.g. an invalid policy).

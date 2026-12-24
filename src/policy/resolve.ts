@@ -3,6 +3,8 @@ import { parse as parseYaml, YAMLParseError } from "yaml";
 import { z } from "zod";
 import type { GateRegistry } from "../gates/registry.js";
 import {
+  DEFAULT_MAX_REVIEW_ROUNDS,
+  EvaluatorFailOutcomeSchema,
   FailOutcomeSchema,
   formatPath,
   InstructionsSchema,
@@ -61,6 +63,11 @@ const RawCategoryOverride = z.strictObject({
   outcome: OutcomeSchema.optional(),
 });
 
+const RawReviewOverride = z.strictObject({
+  max_rounds: z.number().int().min(1).max(10).optional(),
+  model: z.string().min(1).nullable().optional(),
+});
+
 const RawOverlay = z.strictObject({
   extends: z.literal("shared").optional(),
   vars: PolicyVarsSchema.optional(),
@@ -69,7 +76,8 @@ const RawOverlay = z.strictObject({
     .strictObject({
       always: z.array(RawGate).optional(),
       always_add: z.array(RawGate).optional(),
-      on_evaluator_error: z.literal("escalate", { error: "must be `escalate`" }).optional(),
+      on_evaluator_error: EvaluatorFailOutcomeSchema.optional(),
+      review: RawReviewOverride.optional(),
     })
     .optional(),
   categories: z
@@ -314,6 +322,20 @@ export function resolvePolicy(sources: ResolvePolicySources, registry: GateRegis
     };
   }
 
+  const baseReview = baseData.defaults.review;
+  const ovReview = overlayData.defaults?.review;
+  const mergedReview =
+    baseReview || ovReview
+      ? {
+          max_rounds: ovReview?.max_rounds ?? baseReview?.max_rounds ?? DEFAULT_MAX_REVIEW_ROUNDS,
+          ...(ovReview?.model === null
+            ? {}
+            : (ovReview?.model ?? baseReview?.model) !== undefined
+              ? { model: (ovReview?.model ?? baseReview?.model)! }
+              : {}),
+        }
+      : undefined;
+
   const merged: RawPolicyData = {
     policy: "v1",
     ...(mergedVars !== undefined && { vars: mergedVars }),
@@ -321,6 +343,7 @@ export function resolvePolicy(sources: ResolvePolicySources, registry: GateRegis
     defaults: {
       always,
       on_evaluator_error: overlayData.defaults?.on_evaluator_error ?? baseData.defaults.on_evaluator_error,
+      ...(mergedReview !== undefined && { review: mergedReview }),
     },
     categories,
     fallback: overlayData.fallback ?? baseData.fallback,

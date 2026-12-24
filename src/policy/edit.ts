@@ -1,6 +1,6 @@
 import { isMap, isScalar, isSeq, parseDocument, type Document, type Scalar, type YAMLMap, type YAMLSeq } from "yaml";
 import type { EvaluatorRef, GateRef } from "../graph.js";
-import type { FailOutcome, Outcome, PolicyVars, PolicyVarValue } from "./types.js";
+import type { EvaluatorFailOutcome, FailOutcome, Outcome, PolicyVars, PolicyVarValue } from "./types.js";
 
 /**
  * One change to a policy file, as the flowchart editor makes them. Applying an
@@ -23,12 +23,15 @@ export type PolicyEdit =
       question?: string | null;
       minConfidence?: number;
       model?: string | null;
+      onFail?: EvaluatorFailOutcome | null;
     }
   | { type: "add_category"; name: string }
   | { type: "rename_category"; from: string; to: string }
   | { type: "remove_category"; name: string }
   | { type: "set_outcome"; category: string; outcome: Outcome }
   | { type: "set_fallback"; outcome: FailOutcome }
+  /** Updates `defaults.review` (`max_rounds` and/or `model`). `model: null` leaves it to the runner's default. */
+  | { type: "set_review"; maxRounds?: number; model?: string | null }
   /** Sets or removes a named variable (`vars.<name>`). `value: null` removes it. */
   | { type: "set_var"; name: string; value: PolicyVarValue | null }
   /** Sets or clears top-level `instructions`. `text: null` or empty clears it. */
@@ -103,6 +106,8 @@ export function applyEdit(source: string, edit: PolicyEdit): string {
       if (edit.minConfidence !== undefined) entry.set("min_confidence", edit.minConfidence);
       if (edit.model === null) entry.delete("model");
       else if (edit.model !== undefined) entry.set("model", edit.model);
+      if (edit.onFail === null) entry.delete("on_fail");
+      else if (edit.onFail !== undefined) entry.set("on_fail", edit.onFail);
       break;
     }
     case "add_category": {
@@ -136,6 +141,17 @@ export function applyEdit(source: string, edit: PolicyEdit): string {
     case "set_fallback":
       doc.setIn(["fallback"], edit.outcome);
       break;
+    case "set_review": {
+      if (edit.maxRounds !== undefined) {
+        doc.setIn(["defaults", "review", "max_rounds"], edit.maxRounds);
+      }
+      if (edit.model === null) {
+        doc.deleteIn(["defaults", "review", "model"]);
+      } else if (edit.model !== undefined) {
+        doc.setIn(["defaults", "review", "model"], edit.model);
+      }
+      break;
+    }
     case "set_var": {
       requireName(edit.name, "a variable name");
       if (edit.value === null) {
@@ -296,14 +312,20 @@ export function readGate(source: string, ref: GateRef): { gate: string; args: un
   return { gate: name, args: entry[name] ?? undefined, onFail: entry.on_fail };
 }
 
+export interface PolicyMeta {
+  vars: PolicyVars;
+  instructions: string;
+  review: { maxRounds: number; model: string | null } | null;
+}
+
 /**
- * Reads `vars` and `instructions` from a policy or overlay YAML without validating
- * gates, so the browser editor can populate its Config sheet cleanly.
+ * Reads `vars`, `instructions`, and `defaults.review` from a policy or overlay YAML
+ * without validating gates, so the browser editor can populate its Config sheet cleanly.
  */
-export function readPolicyMeta(source: string): { vars: PolicyVars; instructions: string } {
-  if (!source.trim()) return { vars: {}, instructions: "" };
+export function readPolicyMeta(source: string): PolicyMeta {
+  if (!source.trim()) return { vars: {}, instructions: "", review: null };
   const doc = parseDocument(source);
-  if (doc.errors.length > 0 || !isMap(doc.contents)) return { vars: {}, instructions: "" };
+  if (doc.errors.length > 0 || !isMap(doc.contents)) return { vars: {}, instructions: "", review: null };
   const raw = doc.toJSON() as Record<string, unknown>;
   const vars: PolicyVars = {};
   if (raw.vars && typeof raw.vars === "object" && !Array.isArray(raw.vars)) {
@@ -319,5 +341,19 @@ export function readPolicyMeta(source: string): { vars: PolicyVars; instructions
     }
   }
   const instructions = typeof raw.instructions === "string" ? raw.instructions.trim() : "";
-  return { vars, instructions };
+  const defaults =
+    raw.defaults && typeof raw.defaults === "object" && !Array.isArray(raw.defaults)
+      ? (raw.defaults as Record<string, unknown>)
+      : null;
+  const rawReview =
+    defaults?.review && typeof defaults.review === "object" && !Array.isArray(defaults.review)
+      ? (defaults.review as Record<string, unknown>)
+      : null;
+  const review = rawReview
+    ? {
+        maxRounds: typeof rawReview.max_rounds === "number" ? rawReview.max_rounds : 3,
+        model: typeof rawReview.model === "string" ? rawReview.model : null,
+      }
+    : null;
+  return { vars, instructions, review };
 }

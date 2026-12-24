@@ -1,28 +1,37 @@
 import { createHash } from "node:crypto";
 import {
   buildEvaluatorPrompt,
+  buildReviewPrompt,
   EvaluatorNotRun,
   NOT_RUN_NO_RUNNER,
   NOT_RUN_WAITING,
   PROMPT_VERSION,
+  REVIEW_JSON_SCHEMA,
   touchedPaths,
+  validateReviewVerdict,
   validateVerdict,
   VERDICT_JSON_SCHEMA,
   type EvaluatorRequest,
   type EvaluatorResponse,
   type EvaluatorRunner,
+  type ReviewRequest,
+  type ReviewVerdict,
 } from "../../src/index.js";
 import type { Runner, Store } from "./store.js";
 
-/** One question for a runner: everything it needs, and nothing that identifies a repo or a person. */
+/** One job for a runner: an evaluator question (no tools) or a code review (read-only repo tools). */
 export interface EvaluationJob {
   id: string;
+  /** Defaults to `"evaluator"`. */
+  kind?: "evaluator" | "review";
   /** The model the policy asks for; null leaves it to the runner's default. */
   model: string | null;
   system: string;
   user: string;
   /** JSON Schema the answer must match. */
   schema: unknown;
+  /** Job-scoped path to download a read-only tarball of the PR's head commit (review jobs only). */
+  archivePath?: string;
 }
 
 export type JobResult =
@@ -49,9 +58,11 @@ export interface EvaluatorStatus {
 
 interface Pending {
   job: EvaluationJob;
-  key: string;
+  kind: "evaluator" | "review";
+  key: string | null;
   evaluator: string;
   changedPaths: Set<string>;
+  fetchArchive?: (() => Promise<Uint8Array>) | undefined;
   installationId: number | null;
   runnerId: number | null;
   claimedAt: number | null;
@@ -191,6 +202,62 @@ export class Evaluations {
     });
   }
 
+  /** Queues a read-only code review job on a runner and waits for its validated verdict. */
+  async requestReview(
+    request: ReviewRequest,
+    installationId: number | null,
+    fetchArchive?: () => Promise<Uint8Array>,
+  ): Promise<{ model: string; verdict: ReviewVerdict }> {
+    if (!this.status(installationId).online) {
+      throw new EvaluatorNotRun(NOT_RUN_NO_RUNNER);
+    }
+    const { system, user } = buildReviewPrompt(request);
+    const id = `${this.now().getTime().toString(36)}-${(this.sequence++).toString(36)}`;
+    let resolve!: Pending["resolve"];
+    let reject!: Pending["reject"];
+    const promise = new Promise<EvaluatorResponse>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    const job: EvaluationJob = {
+      id,
+      kind: "review",
+      model: request.model ?? null,
+      system,
+      user,
+      schema: REVIEW_JSON_SCHEMA,
+      ...(fetchArchive && { archivePath: `/runner/v1/jobs/${encodeURIComponent(id)}/archive` }),
+    };
+    const pending: Pending = {
+      job,
+      kind: "review",
+      key: null,
+      evaluator: "code_review",
+      changedPaths: new Set(request.facts.files.flatMap(touchedPaths)),
+      fetchArchive,
+      installationId,
+      runnerId: null,
+      claimedAt: null,
+      promise,
+      resolve,
+      reject,
+    };
+    this.pending.set(id, pending);
+
+    const waiter = this.waiters.find((w) => serves(w.runner, installationId));
+    if (waiter) waiter.deliver(this.assign(pending, waiter.runner));
+
+    const response = await promise;
+    return { model: response.model, verdict: response.output as ReviewVerdict };
+  }
+
+  /** Streams the read-only repo tarball for an active review job owned by `runner`. */
+  async archive(runner: Runner, jobId: string): Promise<Uint8Array | null> {
+    const pending = this.pending.get(jobId);
+    if (!pending || pending.runnerId !== runner.id || !pending.fetchArchive) return null;
+    return pending.fetchArchive();
+  }
+
   /** Takes a runner's answer to a job it claimed. False when the job isn't its to answer. */
   complete(runner: Runner, jobId: string, result: JobResult): boolean {
     const pending = this.pending.get(jobId);
@@ -202,13 +269,24 @@ export class Evaluations {
       this.fail(pending, `${prefix}: ${result.message.slice(0, 300)}`);
       return true;
     }
+
+    if (pending.kind === "review") {
+      const validated = validateReviewVerdict(result.output);
+      if (!validated.ok) {
+        this.fail(pending, validated.reason);
+        return true;
+      }
+      pending.resolve({ model: result.model, output: validated.verdict });
+      return true;
+    }
+
     // An invalid answer isn't kept: stored, it would be the verdict for this question forever.
     const validated = validateVerdict(result.output, pending.changedPaths);
     if (!validated.ok) {
       this.fail(pending, validated.reason);
       return true;
     }
-    this.store.saveVerdict(pending.key, {
+    this.store.saveVerdict(pending.key!, {
       evaluator: pending.evaluator,
       model: result.model,
       output: result.output,
@@ -238,7 +316,8 @@ export class Evaluations {
     promise.catch(() => {});
 
     const pending: Pending = {
-      job: { id, model: request.model ?? null, system, user, schema: VERDICT_JSON_SCHEMA },
+      job: { id, kind: "evaluator", model: request.model ?? null, system, user, schema: VERDICT_JSON_SCHEMA },
+      kind: "evaluator",
       key,
       evaluator: request.evaluator,
       changedPaths,
@@ -264,13 +343,13 @@ export class Evaluations {
   }
 
   private fail(pending: Pending, message: string): void {
-    this.failures.set(pending.key, message);
+    if (pending.key !== null) this.failures.set(pending.key, message);
     pending.reject(new Error(message));
   }
 
   private forget(pending: Pending): void {
     this.pending.delete(pending.job.id);
-    if (this.byKey.get(pending.key) === pending) this.byKey.delete(pending.key);
+    if (pending.key !== null && this.byKey.get(pending.key) === pending) this.byKey.delete(pending.key);
   }
 
   /** Gives up on jobs a runner took and never answered. */
