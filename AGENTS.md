@@ -40,7 +40,7 @@ These come from the brief and are what the tests protect; don't loosen them with
 - The Action and the App only run in shadow mode: they comment, label and (the App) report a check run, and never merge. They read PR content through the API and never check out or run PR code.
 - The App's check run is never a failing one, and its text never quotes reasons or evidence; those go in the comment, escaped.
 - The editor never changes a policy directly. It replays stored PRs under a draft, and saves by opening a PR that touches `.windlass/`, which Windlass itself escalates.
-- The App refuses to start half-configured, and every `/api` route needs a signed-in login from `WINDLASS_ADMINS`; only `WINDLASS_DEV=1` skips the sign-in, and then it only listens on loopback.
+- The App refuses to start half-configured, and every `/api` route needs a signed-in login from `WINDLASS_ADMINS` (or `Authorization: Bearer <WINDLASS_API_TOKEN>` when configured for CLI/agent policy iteration; never given to `windlass-runner`); only `WINDLASS_DEV=1` skips auth, and then it only listens on loopback.
 - PR comments render attacker-controlled text (paths, code, reasons); keep everything dynamic going through `text()`/`code()` in `comment.ts`.
 
 ## Commands
@@ -49,4 +49,5 @@ These come from the brief and are what the tests protect; don't loosen them with
 - `bun run check` runs typecheck, lint, test, build, build:action, build:app, build:web and format:check.
 - `bun run test` is Vitest over `src/`, `test/`, `github/`, `app/src/` and `web/src/`.
 - `bun run build:web && bun run dev:server` runs the App locally in dev mode with the fixtures as sample PRs; `docs/deploy.md` covers importing a real repo's PRs and deploying.
+- `bun run windlass <cmd>` (`repos`, `get [owner/name]`, `simulate [owner/name] --file ...`, `set [owner/name] --file ...`, `settings ...`) lets agents inspect, backtest and update shared/repo policies against the live App using `WINDLASS_API_TOKEN` (or `--dev` locally).
 - Add a behaviour case as a fixture: make the diff with real `git diff` rather than writing hunks by hand.

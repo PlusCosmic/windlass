@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
 import { Hono, type Context } from "hono";
@@ -209,6 +209,17 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   }
 
   app.use("/api/*", bodyLimit({ maxSize: 1024 * 1024 }), async (c, next) => {
+    const authHeader = c.req.header("authorization");
+    if (authHeader !== undefined) {
+      const token = authHeader.startsWith("Bearer ") ? authHeader.slice("Bearer ".length) : "";
+      if (!config.apiToken || !token || !tokensEqual(token, config.apiToken)) {
+        return c.json({ error: "invalid api token" }, 401);
+      }
+      c.set("login", "api");
+      await next();
+      return;
+    }
+
     if (config.mode === "app") {
       const login = readSession(config.sessionSecret, getCookie(c, SESSION_COOKIE));
       // Checked against the list on every request, so removing someone takes effect on the next deploy.
@@ -232,6 +243,13 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
       hasSharedPolicy: store.getSharedPolicy() !== null,
       gates: service.catalog(),
       evaluators: service.evaluatorCatalog(),
+    }),
+  );
+
+  app.get("/api/shared-policy", (c) =>
+    c.json({
+      source: store.getSharedPolicy(),
+      globalWebhookUrl: service.globalWebhookUrl(),
     }),
   );
 
@@ -277,6 +295,23 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
     if (!repo) throw new ServiceError(404, "Windlass doesn't know that repository");
     return repo;
   };
+
+  app.get("/api/repos/:owner/:name/policy", (c) => {
+    const repo = repoOf(c);
+    const source = service.repoEditSource(repo);
+    const sharedSource = store.getSharedPolicy();
+    return c.json({
+      source,
+      sharedSource,
+      instructionsFile: repo.instructionsSource,
+      repoSettings: {
+        autoMerge: repo.autoMerge,
+        mergeMethod: repo.mergeMethod,
+        webhookUrl: repo.webhookUrl,
+      },
+      globalWebhookUrl: service.globalWebhookUrl(),
+    });
+  });
 
   app.post("/api/repos/:owner/:name/simulate", async (c) => {
     const repo = repoOf(c);
@@ -340,6 +375,12 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
   });
 
   return app;
+}
+
+function tokensEqual(a: string, b: string): boolean {
+  const ha = createHash("sha256").update(a).digest();
+  const hb = createHash("sha256").update(b).digest();
+  return timingSafeEqual(ha, hb);
 }
 
 function sameOrigin(config: Config, origin: string | undefined): boolean {

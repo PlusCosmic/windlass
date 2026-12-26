@@ -34,7 +34,8 @@
     "build:app": "node app/build.mjs",
     "build:web": "vite build web",
     "dev:server": "node app/build.mjs && WINDLASS_DEV=1 node app/dist/server.mjs",
-    "dev:web": "vite web"
+    "dev:web": "vite web",
+    "windlass": "node app/build.mjs >/dev/null && node app/dist/server.mjs cli"
   },
   "dependencies": {
     "picomatch": "^4.0.7",
