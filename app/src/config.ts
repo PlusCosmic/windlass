@@ -22,6 +22,11 @@ interface CommonConfig {
    * evaluators then escalate. It only lets its holder take evaluation jobs and answer them.
    */
   runnerToken: string | null;
+  /**
+   * Optional bearer token allowing CLI/agent automation to read, simulate and save policies
+   * through `/api/*` without a browser session cookie. Never given to `windlass-runner`.
+   */
+  apiToken: string | null;
   /** Optional default outbound webhook URL (e.g. T3 Code inbound webhook) for agent review loops. */
   authorWebhookUrl: string | null;
   /** Optional HMAC signing secret for outbound author webhooks (`x-windlass-signature-256`). */
@@ -71,7 +76,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dataDir: resolve(env.WINDLASS_DATA_DIR ?? ".data"),
     webDir: resolve(env.WINDLASS_WEB_DIR ?? "web/dist"),
     policyPath: env.WINDLASS_POLICY_PATH || ".windlass/policy.yaml",
-    runnerToken: readRunnerToken(env),
+    runnerToken: readSecretToken(env, "WINDLASS_RUNNER_TOKEN"),
+    apiToken: readSecretToken(env, "WINDLASS_API_TOKEN"),
     authorWebhookUrl: env.WINDLASS_AUTHOR_WEBHOOK_URL?.trim() || null,
     authorWebhookSecret: env.WINDLASS_AUTHOR_WEBHOOK_SECRET?.trim() || null,
   };
@@ -111,13 +117,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
 }
 
-const MIN_RUNNER_TOKEN = 32;
+const MIN_TOKEN_LENGTH = 32;
 
-function readRunnerToken(env: NodeJS.ProcessEnv): string | null {
-  const token = env.WINDLASS_RUNNER_TOKEN;
+function readSecretToken(env: NodeJS.ProcessEnv, name: string): string | null {
+  const token = env[name];
   if (!token) return null;
-  if (token.length < MIN_RUNNER_TOKEN) {
-    throw new Error(`WINDLASS_RUNNER_TOKEN must be at least ${MIN_RUNNER_TOKEN} characters`);
+  if (token.length < MIN_TOKEN_LENGTH) {
+    throw new Error(`${name} must be at least ${MIN_TOKEN_LENGTH} characters`);
   }
   return token;
 }
@@ -145,10 +151,11 @@ export function loadRunnerConfig(env: NodeJS.ProcessEnv = process.env): RunnerCo
     "GITHUB_CLIENT_SECRET",
     "WINDLASS_SESSION_SECRET",
     "WINDLASS_AUTHOR_WEBHOOK_SECRET",
+    "WINDLASS_API_TOKEN",
   ].filter((name) => env[name]);
   if (leaked.length > 0) throw new Error(`the runner must not be given ${leaked.join(", ")}`);
 
-  const token = readRunnerToken(env);
+  const token = readSecretToken(env, "WINDLASS_RUNNER_TOKEN");
   if (!token) throw new Error("missing WINDLASS_RUNNER_TOKEN");
   if (!env.WINDLASS_APP_URL) throw new Error("missing WINDLASS_APP_URL (where the Windlass App is)");
   const appUrl = new URL(env.WINDLASS_APP_URL);

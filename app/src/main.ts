@@ -2,6 +2,7 @@ import { serve } from "@hono/node-server";
 import { DEFAULT_SHARED_POLICY } from "../../src/index.js";
 import { appAccess, tokenAccess } from "./access.js";
 import { claudeBackend } from "./claude-backend.js";
+import { runCli } from "./cli.js";
 import { loadConfig, loadRunnerConfig } from "./config.js";
 import { Evaluations, hashRunnerToken } from "./evaluations.js";
 import { seedFixtures } from "./fixtures.js";
@@ -51,6 +52,9 @@ async function runner(): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  if (process.argv[2] === "cli") {
+    process.exit(await runCli(process.argv.slice(3)));
+  }
   if (process.argv[2] === "runner") return runner();
 
   const config = loadConfig();
