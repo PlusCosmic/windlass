@@ -33768,10 +33768,24 @@ function renderComment(decision, options = {}) {
   if (decision.evaluators.length > 0) {
     lines.push("", "**Evaluators**", "", "| | Node | Model | Result |", "| --- | --- | --- | --- |");
     for (const ev of decision.evaluators) {
+      const failNote = ev.status === "fail" && ev.onFail ? ` \u2192 ${ev.onFail}` : "";
       lines.push(
-        `| ${STATUS_ICONS[ev.status]} | ${code(ev.node)} | ${ev.model ? code(ev.model) : "\u2013"} | ${text(ev.reason)}${evidence(ev.evidence)} |`
+        `| ${STATUS_ICONS[ev.status]} | ${code(ev.node)} | ${ev.model ? code(ev.model) : "\u2013"} | ${text(ev.reason)}${failNote}${evidence(ev.evidence)} |`
       );
     }
+  }
+  if (options.review) {
+    const { round, maxRounds, verdict, model } = options.review;
+    const icon = verdict === "approve" ? "\u2705" : "\u{1F4AC}";
+    const result = verdict === "approve" ? "Approved \u2192 merge" : decision.outcome === "escalate" ? "Changes requested \u2192 escalate" : "Changes requested";
+    lines.push(
+      "",
+      "**Code review**",
+      "",
+      "| | Round | Model | Result |",
+      "| --- | --- | --- | --- |",
+      `| ${icon} | ${code(`${round}/${maxRounds}`)} | ${code(model)} | ${result} |`
+    );
   }
   lines.push("", `<sub>Path: ${decision.path.map(code).join(" \u2192 ")}</sub>`);
   const head = lines.join("\n");
@@ -54647,9 +54661,10 @@ async function decide(input2, options) {
       continue;
     }
     record2.path.push(node2.id);
-    const evaluation = await runEvaluator(node2, facts, intent, options, policy.instructions);
+    const onFail = node2.onFail ?? policy.defaults.onEvaluatorError;
+    const evaluation = await runEvaluator(node2, facts, intent, options, policy.instructions, onFail);
     record2.evaluators.push(evaluation);
-    const onMiss = evaluation.status === "fail" ? node2.onFail ?? policy.defaults.onEvaluatorError : policy.defaults.onEvaluatorError;
+    const onMiss = evaluation.status === "fail" ? onFail : policy.defaults.onEvaluatorError;
     contribute(evaluation.status === "pass" ? "merge" : onMiss, `${node2.id}: ${evaluation.reason}`);
   }
   record2.path.push(`outcome:${category.outcome}`);
@@ -54691,11 +54706,12 @@ function gateContribution(gate) {
       return "escalate";
   }
 }
-async function runEvaluator(node2, facts, intent, options, instructions) {
+async function runEvaluator(node2, facts, intent, options, instructions, onFail) {
   const base = {
     node: node2.id,
     evaluator: node2.evaluator,
     status: "error",
+    onFail,
     model: node2.model ?? null,
     minConfidence: node2.minConfidence,
     verdict: null,

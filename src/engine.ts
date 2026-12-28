@@ -155,12 +155,10 @@ export async function decide(input: PullRequestInput, options: DecideOptions): P
       continue;
     }
     record.path.push(node.id);
-    const evaluation = await runEvaluator(node, facts, intent, options, policy.instructions);
+    const onFail = node.onFail ?? policy.defaults.onEvaluatorError;
+    const evaluation = await runEvaluator(node, facts, intent, options, policy.instructions, onFail);
     record.evaluators.push(evaluation);
-    const onMiss =
-      evaluation.status === "fail"
-        ? (node.onFail ?? policy.defaults.onEvaluatorError)
-        : policy.defaults.onEvaluatorError;
+    const onMiss = evaluation.status === "fail" ? onFail : policy.defaults.onEvaluatorError;
     contribute(evaluation.status === "pass" ? "merge" : onMiss, `${node.id}: ${evaluation.reason}`);
   }
 
@@ -217,12 +215,14 @@ async function runEvaluator(
   facts: Facts,
   intent: Intent,
   options: DecideOptions,
-  instructions?: string,
+  instructions: string | undefined,
+  onFail: "review" | "escalate",
 ): Promise<EvaluatorRecord> {
   const base: EvaluatorRecord = {
     node: node.id,
     evaluator: node.evaluator,
     status: "error",
+    onFail,
     model: node.model ?? null,
     minConfidence: node.minConfidence,
     verdict: null,

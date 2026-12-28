@@ -97,6 +97,8 @@ describe("agent code review loop, T3 webhook, and opt-in auto-merge", () => {
     expect(github.reviews).toHaveLength(1);
     expect(github.reviews[0]?.review.event).toBe("REQUEST_CHANGES");
     expect(github.labels.get(10)).toEqual(["windlass/agent-review"]);
+    expect(github.comments.get(10)?.body).toContain("**Code review**");
+    expect(github.comments.get(10)?.body).toContain("| 💬 | `1/2` | `claude-opus-5-5` | Changes requested |");
     expect(github.merges).toHaveLength(0);
 
     // Signed webhook was fired to T3 Code with the PR's threadId.
@@ -134,6 +136,7 @@ describe("agent code review loop, T3 webhook, and opt-in auto-merge", () => {
     expect(github.reviews[1]?.review.event).toBe("APPROVE");
     expect(github.merges).toEqual([{ number: 10, headSha: "2".repeat(40), method: "squash" }]);
     expect(github.comments.get(10)?.body).toContain("Auto-merged");
+    expect(github.comments.get(10)?.body).toContain("| ✅ | `2/2` | `claude-opus-5-5` | Approved → merge |");
     expect(store.listReviews(repo.id, 10)).toHaveLength(2);
   });
 

@@ -19,6 +19,7 @@ import {
   type PolicyError,
   type PolicyResult,
 } from "../../src/index.js";
+import type { CommentReviewSummary } from "../../github/comment.js";
 import {
   decideSnapshot,
   DEFAULT_INSTRUCTIONS_PATH,
@@ -197,9 +198,10 @@ export class Service {
 
     const decision = await decideSnapshot(snapshot, runConfig);
 
+    let review: CommentReviewSummary | undefined;
     if (decision.outcome === "review") {
       const refreshedRepo = this.store.getRepo(repo.owner, repo.name) ?? repo;
-      await this.handleAgentReview(refreshedRepo, access.port, snapshot, decision);
+      review = await this.handleAgentReview(refreshedRepo, access.port, snapshot, decision);
     }
 
     let merged = false;
@@ -215,7 +217,7 @@ export class Service {
       }
     }
 
-    await reportPullRequestDecision(access.port, number, pr.headSha, decision, { merged });
+    await reportPullRequestDecision(access.port, number, pr.headSha, decision, { merged, ...(review && { review }) });
     this.remember(repo, snapshot, decision);
     this.store.logDecision(repo.id, number, decision);
     await access.port.reportCheck(
@@ -237,7 +239,7 @@ export class Service {
     port: AppGitHubPort,
     snapshot: Snapshot,
     decision: DecisionRecord,
-  ): Promise<void> {
+  ): Promise<CommentReviewSummary | undefined> {
     const resolved = this.resolveForRepo(repo);
     const reviewConfig = resolved.ok ? resolved.policy.defaults.review : undefined;
     const maxRounds = reviewConfig?.maxRounds ?? DEFAULT_MAX_REVIEW_ROUNDS;
@@ -261,17 +263,17 @@ export class Service {
       } else if (existing.round >= maxRounds) {
         promoteEscalate(`agent code review did not approve within ${maxRounds} round(s)`);
       }
-      return;
+      return { round: existing.round, maxRounds, verdict: existing.verdict, model: existing.model };
     }
 
     const round = priorRounds.length + 1;
     if (round > maxRounds) {
       promoteEscalate(`agent code review reached the limit of ${maxRounds} round(s)`);
-      return;
+      return undefined;
     }
     if (!this.evaluations) {
       promoteEscalate("no review runner is configured");
-      return;
+      return undefined;
     }
 
     let facts;
@@ -279,7 +281,7 @@ export class Service {
       facts = collectFacts(snapshot.input);
     } catch (error) {
       promoteEscalate(`could not read diff for review: ${error instanceof Error ? error.message : error}`);
-      return;
+      return undefined;
     }
 
     let result;
@@ -316,7 +318,7 @@ export class Service {
       );
     } catch (error) {
       promoteEscalate(`agent code review failed: ${error instanceof Error ? error.message : error}`);
-      return;
+      return undefined;
     }
 
     const { model, verdict } = result;
@@ -347,7 +349,7 @@ export class Service {
         createdAt: this.now().toISOString(),
       });
       promoteMerge();
-      return;
+      return { round, maxRounds, verdict: "approve", model };
     }
 
     if (round >= maxRounds) {
@@ -364,7 +366,7 @@ export class Service {
         createdAt: this.now().toISOString(),
       });
       promoteEscalate(`agent code review still requested changes after ${maxRounds} round(s)`);
-      return;
+      return { round, maxRounds, verdict: "request_changes", model };
     }
 
     const webhookUrl = repo.webhookUrl ?? this.globalWebhookUrl();
@@ -409,6 +411,7 @@ export class Service {
       createdAt: this.now().toISOString(),
     });
     decision.reasons.push(`agent code review round ${round}/${maxRounds} requested changes`);
+    return { round, maxRounds, verdict: "request_changes", model };
   }
 
   /** Effective global outbound author webhook URL (DB setting overrides env default). */

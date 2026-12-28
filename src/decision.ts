@@ -40,6 +40,8 @@ export interface EvaluatorRecord {
   node: string;
   evaluator: string;
   status: EvaluatorStatus;
+  /** What a failure of this evaluator contributes (`escalate` or `review`). */
+  onFail?: "review" | "escalate";
   /** Model ID that produced the verdict; the requested model when it never ran. */
   model: string | null;
   minConfidence: number;

@@ -30,12 +30,24 @@ export function commentSha(body: string): string | null {
   return /^<!-- windlass:decision sha=([0-9a-f]+) -->/.exec(body)?.[1] ?? "";
 }
 
+export interface CommentReviewSummary {
+  round: number;
+  maxRounds: number;
+  verdict: "approve" | "request_changes";
+  model: string;
+}
+
+export interface RenderCommentOptions {
+  merged?: boolean;
+  review?: CommentReviewSummary;
+}
+
 /**
  * Renders a decision as a PR comment. Paths, reasons and evidence can contain
  * attacker-controlled text (file names, code), so everything dynamic is escaped
  * to stop it injecting HTML, links or @mentions.
  */
-export function renderComment(decision: DecisionRecord, options: { merged?: boolean } = {}): string {
+export function renderComment(decision: DecisionRecord, options: RenderCommentOptions = {}): string {
   if (decision.outcome === "pending") throw new Error("pending decisions are not rendered");
 
   const headline = decision.outcome === "merge" && options.merged ? "🟢 Auto-merged" : HEADLINES[decision.outcome];
@@ -81,10 +93,30 @@ export function renderComment(decision: DecisionRecord, options: { merged?: bool
   if (decision.evaluators.length > 0) {
     lines.push("", "**Evaluators**", "", "| | Node | Model | Result |", "| --- | --- | --- | --- |");
     for (const ev of decision.evaluators) {
+      const failNote = ev.status === "fail" && ev.onFail ? ` → ${ev.onFail}` : "";
       lines.push(
-        `| ${STATUS_ICONS[ev.status]} | ${code(ev.node)} | ${ev.model ? code(ev.model) : "–"} | ${text(ev.reason)}${evidence(ev.evidence)} |`,
+        `| ${STATUS_ICONS[ev.status]} | ${code(ev.node)} | ${ev.model ? code(ev.model) : "–"} | ${text(ev.reason)}${failNote}${evidence(ev.evidence)} |`,
       );
     }
+  }
+
+  if (options.review) {
+    const { round, maxRounds, verdict, model } = options.review;
+    const icon = verdict === "approve" ? "✅" : "💬";
+    const result =
+      verdict === "approve"
+        ? "Approved → merge"
+        : decision.outcome === "escalate"
+          ? "Changes requested → escalate"
+          : "Changes requested";
+    lines.push(
+      "",
+      "**Code review**",
+      "",
+      "| | Round | Model | Result |",
+      "| --- | --- | --- | --- |",
+      `| ${icon} | ${code(`${round}/${maxRounds}`)} | ${code(model)} | ${result} |`,
+    );
   }
 
   lines.push("", `<sub>Path: ${decision.path.map(code).join(" → ")}</sub>`);
