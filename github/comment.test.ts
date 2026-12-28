@@ -100,6 +100,59 @@ describe("renderComment", () => {
     expect(renderComment(decision({ category: null, intent: null }))).toContain("no valid `windlass` block");
   });
 
+  it("shows evaluator onFail routing and the agent code review outcome", () => {
+    const body = renderComment(
+      decision({
+        outcome: "merge",
+        category: "flagged_feature",
+        intent: { category: "flagged_feature", flag: "landing-refresh" },
+        path: [
+          "policy",
+          "intent",
+          "category:flagged_feature",
+          "flagged_feature.eval[0]:fully_flag_gated",
+          "outcome:merge",
+          "review:approve",
+        ],
+        evaluators: [
+          {
+            node: "flagged_feature.eval[0]:fully_flag_gated",
+            evaluator: "fully_flag_gated",
+            status: "fail",
+            onFail: "review",
+            model: "claude-opus-5-5",
+            minConfidence: 0.85,
+            verdict: "fail",
+            confidence: 0.93,
+            reason: "evaluator verdict: fail",
+            evidence: [{ file: "src/app.ts", line: 12, detail: "runs when flag is off" }],
+          },
+        ],
+      }),
+      { merged: true, review: { round: 1, maxRounds: 3, verdict: "approve", model: "claude-opus-5-5" } },
+    );
+    expect(body).toContain("### Windlass: 🟢 Auto-merged");
+    expect(body).toContain(
+      "| ❌ | `flagged_feature.eval[0]:fully_flag_gated` | `claude-opus-5-5` | evaluator verdict: fail → review<br>",
+    );
+    expect(body).toContain("**Code review**");
+    expect(body).toContain("| ✅ | `1/3` | `claude-opus-5-5` | Approved → merge |");
+  });
+
+  it("shows changes requested and round-cap escalation in the code review section", () => {
+    const active = renderComment(
+      decision({ outcome: "review", category: "feature", intent: { category: "feature" } }),
+      { review: { round: 1, maxRounds: 3, verdict: "request_changes", model: "claude-opus-5-5" } },
+    );
+    expect(active).toContain("| 💬 | `1/3` | `claude-opus-5-5` | Changes requested |");
+
+    const capped = renderComment(
+      decision({ outcome: "escalate", category: "feature", intent: { category: "feature" } }),
+      { review: { round: 3, maxRounds: 3, verdict: "request_changes", model: "claude-opus-5-5" } },
+    );
+    expect(capped).toContain("| 💬 | `3/3` | `claude-opus-5-5` | Changes requested → escalate |");
+  });
+
   it("refuses to render a pending decision", () => {
     expect(() => renderComment(decision({ outcome: "pending" }))).toThrow();
   });

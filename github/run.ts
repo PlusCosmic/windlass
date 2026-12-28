@@ -9,7 +9,7 @@ import {
   type PolicyResult,
   type PullRequestInput,
 } from "../src/index.js";
-import { commentSha, renderComment, renderWaiting } from "./comment.js";
+import { commentSha, renderComment, renderWaiting, type RenderCommentOptions } from "./comment.js";
 import type { GitHubPort, PullRequestData } from "./port.js";
 
 export const LABEL_PREFIX = "windlass/";
@@ -137,7 +137,7 @@ export async function reportPullRequestDecision(
   number: number,
   headSha: string,
   decision: DecisionRecord,
-  options: { merged?: boolean } = {},
+  options: RenderCommentOptions = {},
 ): Promise<"decided" | "pending"> {
   const existing = await github.findComment(number);
   if (decision.outcome === "pending") {
