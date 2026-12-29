@@ -13,6 +13,12 @@ describe("parseIntent", () => {
       ok: true,
       intent: { category: "flagged_feature", flag: "new_checkout", issue: 7 },
     });
+    const delegated =
+      "thread:delegated-task:command%3Amcp%3Aa1cd9da4-de4d-48cd-b5f4-50a423361ebe%3Adelegate-task%3Aimpl-flag-preview-cookie-and-refetch-long-id";
+    expect(parseIntent(block(`category: feature\nthread: ${delegated}`))).toEqual({
+      ok: true,
+      intent: { category: "feature", thread: delegated },
+    });
   });
 
   it("ignores keys other than category, issue and flag", () => {
@@ -36,6 +42,8 @@ describe("parseIntent", () => {
     ["missing category", block("issue: 4")],
     ["non-snake-case category", block("category: Docs Only")],
     ["non-numeric issue", block("category: bugfix\nissue: soon")],
+    ["URL thread", block("category: feature\nthread: https://example.com/t/1")],
+    ["whitespace thread", block("category: feature\nthread: some thread id")],
     ["empty block", block("")],
   ])("rejects %s", (_, body) => {
     expect(parseIntent(body).ok).toBe(false);
