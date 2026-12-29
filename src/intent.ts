@@ -29,9 +29,10 @@ const IntentSchema = z.object({
     .regex(/^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}$/, "must be a flag key (letters, digits and _ . : / -)")
     .optional(),
   // Plain thread identifier (never a URL or prose) sent inside the signed outbound webhook payload.
+  // Delegated T3 Code threads include percent-encoded colons (`%3A`) and can exceed 128 characters.
   thread: z
     .string()
-    .regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/, "must be a thread id (letters, digits and _ . : -)")
+    .regex(/^[A-Za-z0-9][A-Za-z0-9_.:%-]{0,255}$/, "must be a thread id (letters, digits and _ . : % -)")
     .optional(),
 });
 

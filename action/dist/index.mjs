@@ -54207,7 +54207,8 @@ var IntentSchema = external_exports.object({
   // A key, not prose: it is put into evaluator questions, and the PR body is attacker-controlled.
   flag: external_exports.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}$/, "must be a flag key (letters, digits and _ . : / -)").optional(),
   // Plain thread identifier (never a URL or prose) sent inside the signed outbound webhook payload.
-  thread: external_exports.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/, "must be a thread id (letters, digits and _ . : -)").optional()
+  // Delegated T3 Code threads include percent-encoded colons (`%3A`) and can exceed 128 characters.
+  thread: external_exports.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:%-]{0,255}$/, "must be a thread id (letters, digits and _ . : % -)").optional()
 });
 var FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})[ \t]*windlass[ \t]*$/;
 function parseIntent(body) {
