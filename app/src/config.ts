@@ -31,6 +31,8 @@ interface CommonConfig {
   authorWebhookUrl: string | null;
   /** Optional HMAC signing secret for outbound author webhooks (`x-windlass-signature-256`). */
   authorWebhookSecret: string | null;
+  /** Optional Discord webhook URL notified when a PR is escalated for human review. Never given to `windlass-runner`. */
+  discordWebhookUrl: string | null;
 }
 
 /**
@@ -80,6 +82,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     apiToken: readSecretToken(env, "WINDLASS_API_TOKEN"),
     authorWebhookUrl: env.WINDLASS_AUTHOR_WEBHOOK_URL?.trim() || null,
     authorWebhookSecret: env.WINDLASS_AUTHOR_WEBHOOK_SECRET?.trim() || null,
+    discordWebhookUrl: env.WINDLASS_DISCORD_WEBHOOK_URL?.trim() || null,
   };
 
   if (env.WINDLASS_DEV === "1") {
@@ -151,6 +154,7 @@ export function loadRunnerConfig(env: NodeJS.ProcessEnv = process.env): RunnerCo
     "GITHUB_CLIENT_SECRET",
     "WINDLASS_SESSION_SECRET",
     "WINDLASS_AUTHOR_WEBHOOK_SECRET",
+    "WINDLASS_DISCORD_WEBHOOK_URL",
     "WINDLASS_API_TOKEN",
   ].filter((name) => env[name]);
   if (leaked.length > 0) throw new Error(`the runner must not be given ${leaked.join(", ")}`);

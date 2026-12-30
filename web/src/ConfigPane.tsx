@@ -20,9 +20,10 @@ interface ConfigPaneProps {
   repoSettings: RepoSettingsInfo | null;
   globalWebhookUrl: string | null;
   hasWebhookSecret: boolean;
+  hasDiscordWebhook: boolean;
   busy: boolean;
   apply: (edit: PolicyEdit) => boolean;
-  onSaveGlobalSettings: (settings: { webhookUrl?: string | null }) => Promise<void>;
+  onSaveGlobalSettings: (settings: { webhookUrl?: string | null; discordWebhookUrl?: string | null }) => Promise<void>;
   onSaveRepoSettings: (settings: {
     autoMerge?: boolean;
     mergeMethod?: "squash" | "merge" | "rebase";
@@ -134,6 +135,7 @@ export function ConfigPane({
   repoSettings,
   globalWebhookUrl,
   hasWebhookSecret,
+  hasDiscordWebhook,
   busy,
   apply,
   onSaveGlobalSettings,
@@ -155,6 +157,8 @@ export function ConfigPane({
     setWebhookInput(savedWebhook);
   }, [savedWebhook]);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [discordInput, setDiscordInput] = useState("");
+  const [savingDiscord, setSavingDiscord] = useState(false);
 
   const [newName, setNewName] = useState("");
   const [newKind, setNewKind] = useState<"list" | "text">("list");
@@ -300,6 +304,53 @@ export function ConfigPane({
           </Button>
         </div>
       </form>
+
+      {isShared ? (
+        <form
+          className="wl-section"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const nextUrl = discordInput.trim();
+            if (!nextUrl) return;
+            setSavingDiscord(true);
+            void onSaveGlobalSettings({ discordWebhookUrl: nextUrl })
+              .then(() => setDiscordInput(""))
+              .finally(() => setSavingDiscord(false));
+          }}
+        >
+          <h3 className="ui-eyebrow">{text.discordTitle}</h3>
+          <Field label={text.discordTitle} hint={text.discordHint}>
+            <Input
+              type="password"
+              className="wl-code"
+              value={discordInput}
+              placeholder={text.discordPlaceholder}
+              spellCheck={false}
+              onChange={(event) => setDiscordInput(event.target.value)}
+            />
+          </Field>
+          <p className="wl-muted">{hasDiscordWebhook ? text.discordConfigured : text.discordUnconfigured}</p>
+          <div className="wl-run-actions">
+            <Button type="submit" size="sm" disabled={savingDiscord || !discordInput.trim()}>
+              {text.discordSave}
+            </Button>
+            {hasDiscordWebhook ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={savingDiscord}
+                onClick={() => {
+                  setSavingDiscord(true);
+                  void onSaveGlobalSettings({ discordWebhookUrl: null }).finally(() => setSavingDiscord(false));
+                }}
+              >
+                {text.discordClear}
+              </Button>
+            ) : null}
+          </div>
+        </form>
+      ) : null}
 
       <section className="wl-section">
         <h3 className="ui-eyebrow">{text.varsTitle}</h3>

@@ -379,6 +379,11 @@ export class Store {
     this.db.prepare("UPDATE pulls SET state = ? WHERE repo_id = ? AND number = ?").run(state, repoId, number);
   }
 
+  getPull(repoId: number, number: number): StoredPull | null {
+    const row = this.db.prepare("SELECT * FROM pulls WHERE repo_id = ? AND number = ?").get(repoId, number);
+    return row ? toPull(row as unknown as PullRow) : null;
+  }
+
   /** Newest PR first. */
   listPulls(repoId: number): StoredPull[] {
     const rows = this.db.prepare("SELECT * FROM pulls WHERE repo_id = ? ORDER BY number DESC").all(repoId);

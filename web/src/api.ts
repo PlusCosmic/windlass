@@ -64,7 +64,7 @@ export const api = {
   simulateShared: (policy: string | null, signal?: AbortSignal) =>
     call<SimulationResponse>("/api/shared-policy/simulate", { policy }, signal),
   saveShared: (policy: string) => call<{ ok: true; hash: string }>("/api/shared-policy", { policy }, undefined, "PUT"),
-  saveGlobalSettings: (settings: { webhookUrl?: string | null }) =>
+  saveGlobalSettings: (settings: { webhookUrl?: string | null; discordWebhookUrl?: string | null }) =>
     call<{ ok: true }>("/api/settings", settings, undefined, "PUT"),
   evaluateShared: (policy: string | null) => call<{ queued: number }>("/api/shared-policy/evaluate", { policy }),
   simulate: (repo: string, policy: string | null, signal?: AbortSignal) =>
