@@ -32,7 +32,10 @@ const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const SimulateBody = z.object({ policy: z.string().max(200_000).nullable() });
 const SaveSharedBody = z.object({ policy: z.string().min(1).max(200_000) });
 const SaveRepoBody = z.object({ policy: z.string().max(200_000).nullable() });
-const GlobalSettingsBody = z.object({ webhookUrl: z.string().max(2000).nullable().optional() });
+const GlobalSettingsBody = z.object({
+  webhookUrl: z.string().max(2000).nullable().optional(),
+  discordWebhookUrl: z.string().max(2000).nullable().optional(),
+});
 const RepoSettingsBody = z.object({
   autoMerge: z.boolean().optional(),
   mergeMethod: z.enum(["squash", "merge", "rebase"]).optional(),
@@ -250,6 +253,7 @@ export function createHttpApp(deps: HttpDeps): Hono<Env> {
     c.json({
       source: store.getSharedPolicy(),
       globalWebhookUrl: service.globalWebhookUrl(),
+      hasDiscordWebhook: service.hasDiscordWebhook(),
     }),
   );
 

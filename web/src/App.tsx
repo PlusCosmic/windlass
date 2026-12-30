@@ -294,7 +294,7 @@ export function App() {
     }
   };
 
-  const saveGlobalSettings = async (settings: { webhookUrl?: string | null }) => {
+  const saveGlobalSettings = async (settings: { webhookUrl?: string | null; discordWebhookUrl?: string | null }) => {
     try {
       await api.saveGlobalSettings(settings);
       await editor.refresh();
@@ -647,6 +647,7 @@ export function App() {
                     repoSettings={simulation?.repoSettings ?? null}
                     globalWebhookUrl={simulation?.globalWebhookUrl ?? null}
                     hasWebhookSecret={simulation?.hasWebhookSecret ?? false}
+                    hasDiscordWebhook={simulation?.hasDiscordWebhook ?? false}
                     busy={busy === "save"}
                     apply={apply}
                     onSaveGlobalSettings={saveGlobalSettings}

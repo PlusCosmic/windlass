@@ -28,6 +28,7 @@ import {
   type Snapshot,
 } from "../../github/run.js";
 import { dispatchAuthorWebhook, isAllowedWebhookUrl } from "./author-webhook.js";
+import { isAllowedDiscordWebhookUrl, notifyDiscordEscalation } from "./discord.js";
 import type { Evaluations, EvaluatorStatus } from "./evaluations.js";
 import { checkFor, type AppGitHubPort, type MergeMethod } from "./port.js";
 import type { PullState, Repo, Store, StoredPull, StoredReview } from "./store.js";
@@ -54,6 +55,12 @@ export interface ServiceOptions {
     secret: string | null;
     fetch?: typeof fetch;
   };
+  /** Optional Discord webhook notified when a PR is escalated for human review. */
+  discordWebhook?: {
+    url: string | null;
+    fetch?: typeof fetch;
+  };
+  log?: (message: string) => void;
   now?: () => Date;
 }
 
@@ -116,6 +123,8 @@ export interface Simulation {
   globalWebhookUrl?: string | null;
   /** True when `WINDLASS_AUTHOR_WEBHOOK_SECRET` is configured for signing outbound webhooks. */
   hasWebhookSecret?: boolean;
+  /** True when a Discord escalation webhook URL is configured (from DB or env). */
+  hasDiscordWebhook?: boolean;
 }
 
 /** A runner works through its jobs one at a time, so a live PR may wait behind a replay. */
@@ -217,6 +226,7 @@ export class Service {
       }
     }
 
+    const previous = this.store.getPull(repo.id, number);
     await reportPullRequestDecision(access.port, number, pr.headSha, decision, { merged, ...(review && { review }) });
     this.remember(repo, snapshot, decision);
     this.store.logDecision(repo.id, number, decision);
@@ -224,6 +234,28 @@ export class Service {
       pr.headSha,
       checkFor(decision, this.pullUrl(repo, number), { autoMerge: repo.autoMerge, merged }),
     );
+
+    if (decision.outcome === "escalate") {
+      const alreadyNotified = previous?.decision?.headSha === pr.headSha && previous.decision.outcome === "escalate";
+      const discordUrl = this.discordWebhookUrl();
+      if (!alreadyNotified && discordUrl) {
+        const slug = `${repo.owner}/${repo.name}`;
+        const result = await notifyDiscordEscalation({
+          url: discordUrl,
+          repo: slug,
+          pullNumber: number,
+          title: pr.title,
+          author: pr.author,
+          pullUrl: `https://github.com/${slug}/pull/${number}`,
+          editorUrl: this.pullUrl(repo, number) ?? null,
+          decision,
+          fetch: this.options.discordWebhook?.fetch,
+        });
+        if (!result.ok) {
+          this.options.log?.(`discord escalation notification for ${slug}#${number} ${result.detail}`);
+        }
+      }
+    }
     return decision;
   }
 
@@ -419,13 +451,29 @@ export class Service {
     return this.store.getSetting("webhook_url") ?? this.options.authorWebhook?.url ?? null;
   }
 
-  updateGlobalSettings(settings: { webhookUrl?: string | null }): void {
+  /** Effective Discord webhook URL for human escalations (DB setting overrides env default). */
+  discordWebhookUrl(): string | null {
+    return this.store.getSetting("discord_webhook_url") ?? this.options.discordWebhook?.url ?? null;
+  }
+
+  hasDiscordWebhook(): boolean {
+    return this.discordWebhookUrl() !== null;
+  }
+
+  updateGlobalSettings(settings: { webhookUrl?: string | null; discordWebhookUrl?: string | null }): void {
     if (settings.webhookUrl !== undefined) {
       const trimmed = settings.webhookUrl?.trim() || null;
       if (trimmed !== null && !isAllowedWebhookUrl(trimmed)) {
         throw new ServiceError(400, "webhook URL must be an https URL (or localhost for dev)");
       }
       this.store.setSetting("webhook_url", trimmed, this.now().toISOString());
+    }
+    if (settings.discordWebhookUrl !== undefined) {
+      const trimmed = settings.discordWebhookUrl?.trim() || null;
+      if (trimmed !== null && !isAllowedDiscordWebhookUrl(trimmed)) {
+        throw new ServiceError(400, "Discord webhook URL must be a valid https://discord.com/api/webhooks/... URL");
+      }
+      this.store.setSetting("discord_webhook_url", trimmed, this.now().toISOString());
     }
   }
 
@@ -562,6 +610,7 @@ export class Service {
       sharedSource: currentShared,
       globalWebhookUrl: this.globalWebhookUrl(),
       hasWebhookSecret: Boolean(this.options.authorWebhook?.secret),
+      hasDiscordWebhook: this.hasDiscordWebhook(),
     };
   }
 
@@ -643,6 +692,7 @@ export class Service {
       },
       globalWebhookUrl: this.globalWebhookUrl(),
       hasWebhookSecret: Boolean(this.options.authorWebhook?.secret),
+      hasDiscordWebhook: this.hasDiscordWebhook(),
     };
   }
 

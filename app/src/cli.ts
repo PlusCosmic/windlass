@@ -23,7 +23,7 @@ Commands:
   set [owner/name] (--file F|--stdin|--reset)
                                          Validate and save the shared policy or repo overlay
   settings [owner/name] [--auto-merge on|off] [--merge-method squash|merge|rebase]
-                        [--webhook-url URL|clear]
+                        [--webhook-url URL|clear] [--discord-webhook-url URL|clear]
                                          Update global or per-repo settings
   evaluate [owner/name] [--file F|--stdin]
                                          Queue runner evaluations for unanswered stored PRs
@@ -187,11 +187,32 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         const repo = rest[0];
         const webhookRaw = flags.get("webhook-url");
         const webhookUrl = webhookRaw === undefined ? undefined : webhookRaw === "clear" ? null : webhookRaw;
+        const discordRaw = flags.get("discord-webhook-url");
+        const discordWebhookUrl = discordRaw === undefined ? undefined : discordRaw === "clear" ? null : discordRaw;
         if (!repo) {
-          if (webhookUrl === undefined) throw new Error("global settings supports --webhook-url <url|clear>");
-          await request<{ ok: true }>("PUT", "/api/settings", { webhookUrl });
-          out(webhookUrl ? `Updated global webhook URL to ${webhookUrl}.\n` : "Cleared global webhook URL.\n");
+          if (webhookUrl === undefined && discordWebhookUrl === undefined) {
+            throw new Error(
+              "global settings supports --webhook-url <url|clear> and/or --discord-webhook-url <url|clear>",
+            );
+          }
+          await request<{ ok: true }>("PUT", "/api/settings", {
+            ...(webhookUrl !== undefined && { webhookUrl }),
+            ...(discordWebhookUrl !== undefined && { discordWebhookUrl }),
+          });
+          if (webhookUrl !== undefined) {
+            out(webhookUrl ? `Updated global webhook URL to ${webhookUrl}.\n` : "Cleared global webhook URL.\n");
+          }
+          if (discordWebhookUrl !== undefined) {
+            out(
+              discordWebhookUrl
+                ? "Updated global Discord escalation webhook.\n"
+                : "Cleared global Discord escalation webhook.\n",
+            );
+          }
           return 0;
+        }
+        if (discordWebhookUrl !== undefined) {
+          throw new Error("--discord-webhook-url is a global setting (omit owner/name)");
         }
         const autoMergeRaw = flags.get("auto-merge");
         let autoMerge: boolean | undefined;
@@ -280,7 +301,7 @@ function formatSimulation(sim: Simulation): string {
 function parseArgs(argv: string[]): { positional: string[]; flags: Map<string, string> } {
   const positional: string[] = [];
   const flags = new Map<string, string>();
-  const VALUE_FLAGS = new Set(["file", "url", "auto-merge", "merge-method", "webhook-url"]);
+  const VALUE_FLAGS = new Set(["file", "url", "auto-merge", "merge-method", "webhook-url", "discord-webhook-url"]);
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;

@@ -81,6 +81,8 @@ async function main(): Promise<void> {
     ...(evaluations && { evaluations }),
     ...(config.mode === "app" && { baseUrl: config.baseUrl }),
     authorWebhook: { url: config.authorWebhookUrl, secret: config.authorWebhookSecret },
+    discordWebhook: { url: config.discordWebhookUrl },
+    log,
   });
 
   // `import owner/name [limit]`: bring a repo's recent PRs into the store, then exit. Reads only.
