@@ -63,7 +63,7 @@ export interface EvaluatorNode {
   minConfidence: number;
   /** Model to run the evaluator on; the runner picks a default when absent. */
   model?: string;
-  /** Overrides `defaults.onEvaluatorError` when this evaluator returns a `fail` verdict. */
+  /** Overrides `defaults.onEvaluatorError` when this evaluator fails or has low confidence. */
   onFail?: EvaluatorFailOutcome;
   /** Set when resolved from a shared policy + repo overlay. */
   provenance?: NodeProvenance;

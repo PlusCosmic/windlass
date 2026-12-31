@@ -137,6 +137,31 @@ describe("renderComment", () => {
     );
     expect(body).toContain("**Code review**");
     expect(body).toContain("| ✅ | `1/3` | `claude-opus-5-5` | Approved → merge |");
+
+    const lowConf = renderComment(
+      decision({
+        outcome: "review",
+        category: "flagged_feature",
+        intent: { category: "flagged_feature", flag: "landing-refresh" },
+        evaluators: [
+          {
+            node: "flagged_feature.eval[0]:fully_flag_gated",
+            evaluator: "fully_flag_gated",
+            status: "low_confidence",
+            onFail: "review",
+            model: "claude-opus-5-5",
+            minConfidence: 0.85,
+            verdict: "pass",
+            confidence: 0.82,
+            reason: "confidence 0.82 is below 0.85",
+            evidence: [],
+          },
+        ],
+      }),
+    );
+    expect(lowConf).toContain(
+      "| ❔ | `flagged_feature.eval[0]:fully_flag_gated` | `claude-opus-5-5` | confidence 0.82 is below 0.85 → review |",
+    );
   });
 
   it("shows changes requested and round-cap escalation in the code review section", () => {

@@ -74,6 +74,43 @@ fallback: review
       },
     );
     expect(evalReview.outcome).toBe("review");
+
+    // Low-confidence evaluator verdict also routes to `review` when `on_fail: review` is configured.
+    const lowConfReview = await decide(
+      { baseSha: "b", headSha: "h", body: "```windlass\ncategory: flagged_feature\nflag: my_flag\n```", diff },
+      {
+        policy,
+        evaluators: {
+          async run() {
+            return {
+              model: "m",
+              output: {
+                verdict: "pass",
+                confidence: 0.82,
+                evidence: [{ file: "src/app.ts", line: 1, detail: "appears gated" }],
+              },
+            };
+          },
+        },
+      },
+    );
+    expect(lowConfReview.outcome).toBe("review");
+    expect(lowConfReview.evaluators[0]?.status).toBe("low_confidence");
+
+    // Actual evaluator errors still follow `defaults.on_evaluator_error` (escalate).
+    const evalError = await decide(
+      { baseSha: "b", headSha: "h", body: "```windlass\ncategory: flagged_feature\nflag: my_flag\n```", diff },
+      {
+        policy,
+        evaluators: {
+          async run() {
+            throw new Error("runner unavailable");
+          },
+        },
+      },
+    );
+    expect(evalError.outcome).toBe("escalate");
+    expect(evalError.evaluators[0]?.status).toBe("error");
   });
 });
 

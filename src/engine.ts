@@ -158,7 +158,10 @@ export async function decide(input: PullRequestInput, options: DecideOptions): P
     const onFail = node.onFail ?? policy.defaults.onEvaluatorError;
     const evaluation = await runEvaluator(node, facts, intent, options, policy.instructions, onFail);
     record.evaluators.push(evaluation);
-    const onMiss = evaluation.status === "fail" ? onFail : policy.defaults.onEvaluatorError;
+    const onMiss =
+      evaluation.status === "fail" || evaluation.status === "low_confidence"
+        ? onFail
+        : policy.defaults.onEvaluatorError;
     contribute(evaluation.status === "pass" ? "merge" : onMiss, `${node.id}: ${evaluation.reason}`);
   }
 
