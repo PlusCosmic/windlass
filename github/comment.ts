@@ -93,7 +93,7 @@ export function renderComment(decision: DecisionRecord, options: RenderCommentOp
   if (decision.evaluators.length > 0) {
     lines.push("", "**Evaluators**", "", "| | Node | Model | Result |", "| --- | --- | --- | --- |");
     for (const ev of decision.evaluators) {
-      const failNote = ev.status === "fail" && ev.onFail ? ` → ${ev.onFail}` : "";
+      const failNote = (ev.status === "fail" || ev.status === "low_confidence") && ev.onFail ? ` → ${ev.onFail}` : "";
       lines.push(
         `| ${STATUS_ICONS[ev.status]} | ${code(ev.node)} | ${ev.model ? code(ev.model) : "–"} | ${text(ev.reason)}${failNote}${evidence(ev.evidence)} |`,
       );

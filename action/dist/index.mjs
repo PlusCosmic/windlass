@@ -33768,7 +33768,7 @@ function renderComment(decision, options = {}) {
   if (decision.evaluators.length > 0) {
     lines.push("", "**Evaluators**", "", "| | Node | Model | Result |", "| --- | --- | --- | --- |");
     for (const ev of decision.evaluators) {
-      const failNote = ev.status === "fail" && ev.onFail ? ` \u2192 ${ev.onFail}` : "";
+      const failNote = (ev.status === "fail" || ev.status === "low_confidence") && ev.onFail ? ` \u2192 ${ev.onFail}` : "";
       lines.push(
         `| ${STATUS_ICONS[ev.status]} | ${code(ev.node)} | ${ev.model ? code(ev.model) : "\u2013"} | ${text(ev.reason)}${failNote}${evidence(ev.evidence)} |`
       );
@@ -54665,7 +54665,7 @@ async function decide(input2, options) {
     const onFail = node2.onFail ?? policy.defaults.onEvaluatorError;
     const evaluation = await runEvaluator(node2, facts, intent, options, policy.instructions, onFail);
     record2.evaluators.push(evaluation);
-    const onMiss = evaluation.status === "fail" ? onFail : policy.defaults.onEvaluatorError;
+    const onMiss = evaluation.status === "fail" || evaluation.status === "low_confidence" ? onFail : policy.defaults.onEvaluatorError;
     contribute(evaluation.status === "pass" ? "merge" : onMiss, `${node2.id}: ${evaluation.reason}`);
   }
   record2.path.push(`outcome:${category.outcome}`);
